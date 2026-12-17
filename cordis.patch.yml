@@ -1,0 +1,9 @@
+# Peak-hours bundle. Each rule names a provider and/or model and its UTC peak
+# window; while a selected model is in peak hours, new model calls wait until
+# the window ends. The sidebar button toggles the schedule.
+- insert:
+    - id: peak-hours
+      name: 'dsh-peak-hours'
+      config:
+        enabled: true
+        rules: []
