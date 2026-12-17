@@ -422,7 +422,8 @@ describe('sidebar button render', () => {
     assert.equal(on.props.disabled, false)
     assert.match(textOf(on), /buttonLabel/)
     assert.match(textOf(on), /buttonOn/)
-    assert.equal(on.children[1].props.children[1].props.children, 'buttonOn')
+    assert.equal(on.children[1].children[0].children[0], 'buttonLabel')
+    assert.equal(on.children[1].children[1].children[0], 'buttonOn')
 
     const off = client.PeakHoursButton({ t: (key) => key, wide: false, store: storeWith(false) })
     assert.equal(off.props['aria-pressed'], false)
