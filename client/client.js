@@ -144,6 +144,13 @@ window.__ModuleLoader__.load({
 			return String(date.getUTCHours()).padStart(2, "0") + ":" + String(date.getUTCMinutes()).padStart(2, "0");
 		}
 
+		/** Terminate a composed error message so the next sentence does not run into it. */
+		function endSentence(message) {
+			const text = String(message).trim();
+			if (!text) return "";
+			return /[.!?。！？]$/.test(text) ? text : text + ".";
+		}
+
 		function windowDuration(start, end) {
 			if (start === end) return 0;
 			return end > start ? end - start : 1440 - start + end;
@@ -482,7 +489,7 @@ window.__ModuleLoader__.load({
 						}, translate("remove"))))),
 				errors.map((message) => h("p", { key: message, style: errorStyle, role: "alert" }, message)),
 				(failed || saveError)
-					? h("p", { style: errorStyle, role: "alert" }, translate("saveFailed") + (saveError ? " " + saveError : ""))
+					? h("p", { style: errorStyle, role: "alert" }, translate("saveFailed") + (saveError ? " " + endSentence(saveError) : ""))
 					: null,
 				locked ? h("p", { style: noteStyle }, translate("readOnly")) : null,
 				h("div", { style: { display: "flex", gap: 8 } },
@@ -699,7 +706,7 @@ window.__ModuleLoader__.load({
 				statusHint = translate("buttonSaving");
 			} else if (snapshot.error) {
 				statusHint = (snapshot.errorKind === "toggle" ? translate("buttonToggleError") : translate("buttonError"))
-					+ " " + snapshot.error;
+					+ " " + endSentence(snapshot.error);
 			} else if (snapshot.status === "error") {
 				statusHint = translate("buttonError");
 			} else if (!ready) {
