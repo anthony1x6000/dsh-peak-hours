@@ -353,6 +353,52 @@ describe('status store', () => {
     assert.equal(store.snapshot().status, 'ready')
     assert.equal(store.snapshot().enabled, true)
     assert.match(store.snapshot().error, /nope/)
+    assert.equal(store.snapshot().errorKind, 'read')
+  })
+
+  it('distinguishes a failed toggle, keeps the error, and reconciles the persisted state', async () => {
+    let statusCalls = 0
+    const store = client.createStatusStore({
+      async fetch(url) {
+        if (url === client.STATUS_URL) {
+          statusCalls += 1
+          return fakeResponse({ ok: true, enabled: statusCalls === 1 })
+        }
+        return fakeResponse({ ok: false, error: 'toggle failed' }, false, 500)
+      },
+    })
+    await store.refresh()
+    await store.toggle()
+    assert.equal(statusCalls, 2)
+    assert.equal(store.snapshot().busy, false)
+    assert.equal(store.snapshot().status, 'ready')
+    assert.equal(store.snapshot().enabled, false)
+    assert.match(store.snapshot().error, /toggle failed/)
+    assert.equal(store.snapshot().errorKind, 'toggle')
+  })
+
+  it('ignores a stale status response that resolves after a toggle', async () => {
+    let resolveRead
+    let readCalls = 0
+    const store = client.createStatusStore({
+      fetch(url) {
+        if (url === client.STATUS_URL) {
+          readCalls += 1
+          return new Promise((resolve) => {
+            resolveRead = () => resolve(fakeResponse({ ok: true, enabled: true }))
+          })
+        }
+        return Promise.resolve(fakeResponse({ ok: true, enabled: false }))
+      },
+    })
+    const pending = store.refresh()
+    await store.toggle()
+    assert.equal(store.snapshot().enabled, false)
+    resolveRead()
+    await pending
+    assert.equal(readCalls, 1)
+    assert.equal(store.snapshot().enabled, false)
+    assert.equal(store.snapshot().error, '')
   })
 
   it('ignores a second toggle while the first is in flight', async () => {
@@ -397,7 +443,7 @@ describe('status store', () => {
 })
 
 describe('sidebar button render', () => {
-  function storeWith(enabled) {
+  function storeWith(enabled, overrides = {}) {
     return {
       snapshot: () => ({
         status: 'ready',
@@ -407,7 +453,9 @@ describe('sidebar button render', () => {
         utcTime: '10:00',
         nextChange: null,
         error: '',
+        errorKind: null,
         busy: false,
+        ...overrides,
       }),
       subscribe: () => () => {},
       refresh: async () => {},
@@ -435,6 +483,99 @@ describe('sidebar button render', () => {
   it('shows a loading label and disables with no store', () => {
     const button = client.PeakHoursButton({ t: (key) => key, wide: true, store: undefined })
     assert.equal(button.props.disabled, true)
+    assert.equal(button.props['aria-pressed'], undefined)
     assert.match(textOf(button), /buttonLoading/)
+  })
+
+  it('shows visible retry and error feedback when the status cannot be read', () => {
+    const store = storeWith(false, { status: 'error', error: 'offline', errorKind: 'read' })
+    let refreshes = 0
+    let toggles = 0
+    store.refresh = async () => { refreshes += 1 }
+    store.toggle = async () => { toggles += 1 }
+    const button = client.PeakHoursButton({ t: (key) => key, wide: true, store })
+    assert.equal(button.props.disabled, false)
+    assert.equal(button.props['aria-pressed'], undefined)
+    assert.match(textOf(button), /buttonRetry/)
+    assert.match(button.props.title, /buttonError/)
+    assert.match(button.props.title, /offline/)
+    assert.match(button.props.title, /buttonConfigureHint/)
+    button.props.onClick()
+    assert.equal(refreshes, 1)
+    assert.equal(toggles, 0)
+  })
+
+  it('announces a failed toggle and retries read before the next toggle', () => {
+    const store = storeWith(true, { error: 'denied', errorKind: 'toggle' })
+    let refreshes = 0
+    let toggles = 0
+    store.refresh = async () => { refreshes += 1 }
+    store.toggle = async () => { toggles += 1 }
+    const button = client.PeakHoursButton({ t: (key) => key, wide: true, store })
+    assert.equal(button.props['aria-pressed'], true)
+    assert.match(textOf(button), /buttonRetry/)
+    assert.match(button.props.title, /buttonToggleError/)
+    assert.match(button.props.title, /denied/)
+    button.props.onClick()
+    assert.equal(refreshes, 1)
+    assert.equal(toggles, 0)
+  })
+
+  it('shows saving feedback while a toggle is in flight', () => {
+    const button = client.PeakHoursButton({
+      t: (key) => key,
+      wide: true,
+      store: storeWith(true, { busy: true }),
+    })
+    assert.equal(button.props.disabled, true)
+    assert.equal(button.props['aria-busy'], true)
+    assert.match(textOf(button), /buttonSaving/)
+  })
+
+  it('toggles a ready status and includes the next change and setup hint in its title', () => {
+    const store = storeWith(true, { nextChange: '2026-12-17T23:05:00.000Z' })
+    let toggles = 0
+    store.toggle = async () => { toggles += 1 }
+    const t = (key, params) => (params && params.time ? key + ' ' + params.time : key)
+    const button = client.PeakHoursButton({ t, wide: true, store })
+    assert.match(button.props.title, /23:05/)
+    assert.match(button.props.title, /buttonConfigureHint/)
+    button.props.onClick()
+    assert.equal(toggles, 1)
+  })
+})
+
+describe('config page and save helper', () => {
+  it('distinguishes a loading form from an unavailable one', () => {
+    const loading = client.RulesPage({
+      view: 'config',
+      t: (key) => key,
+      form: { state: { status: 'loading' } },
+      remote: makeCatalog([]),
+    })
+    assert.match(textOf(loading), /loading/)
+    const unavailable = client.RulesPage({ view: 'config', t: (key) => key, form: null, remote: makeCatalog([]) })
+    assert.match(textOf(unavailable), /unavailable/)
+  })
+
+  it('turns an accepted, rejected, and failed config mutation into a save result', async () => {
+    assert.deepEqual(
+      await client.saveRules({ mutate: async () => true }, [], 1),
+      { accepted: true, error: '' },
+    )
+    assert.deepEqual(
+      await client.saveRules({ mutate: async () => false }, [], 1),
+      { accepted: false, error: '' },
+    )
+    assert.deepEqual(
+      await client.saveRules({ mutate: async () => { throw new Error('denied') } }, [], 1),
+      { accepted: false, error: 'denied' },
+    )
+  })
+
+  it('formats UTC instants and rejects malformed ones for the next-change hint', () => {
+    assert.equal(client.utcClock('2026-12-17T23:05:00.000Z'), '23:05')
+    assert.equal(client.utcClock('not-a-date'), '')
+    assert.equal(client.utcClock(null), '')
   })
 })

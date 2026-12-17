@@ -27,7 +27,10 @@ window.__ModuleLoader__.load({
 
 		const en = {
 			summary: "Hold matching model calls during their UTC peak hours and resume conversations off-peak.",
-			hint: "Times are UTC, 24-hour HH:MM. Peak is [start, end), and overnight windows are allowed. Off-peak is the exact complement of peak: leave both off-peak fields blank to derive it, or enter the exact complement. The most specific rule wins: provider + model, then model, then provider. A rule with both peak times blank is inactive.",
+			hint: "Times are UTC, 24-hour HH:MM. Peak is [start, end), and overnight windows are allowed. Off-peak is the exact complement of peak: leave both off-peak fields blank to derive it, or enter the exact complement. The most specific rule wins: provider + model, then model, then provider. At least one of provider or model is required. A rule with both peak times blank is inactive.",
+			loading: "Loading configuration…",
+			ruleLabel: "Rule {index}",
+			configNow: "Current UTC time: {time}. Scheduling is {state}.",
 			provider: "Provider",
 			model: "Model",
 			peakStart: "Peak start (UTC)",
@@ -55,12 +58,20 @@ window.__ModuleLoader__.load({
 			buttonAria: "Toggle peak-hours scheduling",
 			buttonHintOn: "Peak hours are on. Matching model calls wait until their off-peak window.",
 			buttonHintOff: "Peak hours are off. Model calls are not held.",
-			buttonLoading: "Checking peak-hours status…",
+			buttonConfigureHint: "Configure rules under Plugins → dsh-peak-hours → peak-hours.",
+			buttonLoading: "Loading…",
+			buttonSaving: "Saving…",
+			buttonRetry: "Retry",
 			buttonError: "Could not read peak-hours status.",
+			buttonToggleError: "Could not toggle peak-hours scheduling.",
+			buttonNextChange: "Next schedule change at {time} UTC.",
 		};
 		const zh = {
 			summary: "在匹配模型的高峰时段（UTC）暂停模型调用，并在高峰结束后自动恢复对话。",
-			hint: "时间使用 UTC，24 小时制 HH:MM。高峰区间为 [开始, 结束)，允许跨午夜。低谷时段是高峰的精确补集：两项低谷字段同时留空即可自动推导，或填写精确补集。优先级：提供方 + 模型，其次模型，再次提供方。高峰开始与结束都留空的规则视为未启用。",
+			hint: "时间使用 UTC，24 小时制 HH:MM。高峰区间为 [开始, 结束)，允许跨午夜。低谷时段是高峰的精确补集：两项低谷字段同时留空即可自动推导，或填写精确补集。优先级：提供方 + 模型，其次模型，再次提供方。提供方和模型至少填写一项。高峰开始与结束都留空的规则视为未启用。",
+			loading: "正在加载配置…",
+			ruleLabel: "规则 {index}",
+			configNow: "当前 UTC 时间：{time}。调度状态：{state}。",
 			provider: "提供方",
 			model: "模型",
 			peakStart: "高峰开始（UTC）",
@@ -88,8 +99,13 @@ window.__ModuleLoader__.load({
 			buttonAria: "切换模型高峰时段调度",
 			buttonHintOn: "高峰时段已开启：匹配的模型调用会暂停到低谷时段。",
 			buttonHintOff: "高峰时段已关闭：不会暂停模型调用。",
-			buttonLoading: "正在检查高峰时段状态…",
+			buttonConfigureHint: "可在「插件 → dsh-peak-hours → peak-hours」中配置规则。",
+			buttonLoading: "加载中…",
+			buttonSaving: "保存中…",
+			buttonRetry: "重试",
 			buttonError: "无法读取高峰时段状态。",
+			buttonToggleError: "无法切换高峰时段调度。",
+			buttonNextChange: "下一次调度变更：{time} UTC。",
 		};
 
 		/**
@@ -118,6 +134,14 @@ window.__ModuleLoader__.load({
 			if (hours === 24 && minutes === 0) return 1440;
 			if (hours > 23) return undefined;
 			return hours * 60 + minutes;
+		}
+
+		/** Render an ISO instant as HH:MM UTC, or empty text when it is not a date. */
+		function utcClock(value) {
+			if (typeof value !== "string" && typeof value !== "number") return "";
+			const date = new Date(value);
+			if (Number.isNaN(date.getTime())) return "";
+			return String(date.getUTCHours()).padStart(2, "0") + ":" + String(date.getUTCMinutes()).padStart(2, "0");
 		}
 
 		function windowDuration(start, end) {
@@ -281,6 +305,16 @@ window.__ModuleLoader__.load({
 			return [{ op: "set", path: ["rules"], value }];
 		}
 
+		/** Keep a host mutation rejection as a renderable result instead of an unhandled rejection. */
+		async function saveRules(form, rows, revision) {
+			try {
+				const accepted = await form.mutate(rulesToOps(rows), revision);
+				return { accepted: Boolean(accepted), error: "" };
+			} catch (error) {
+				return { accepted: false, error: error instanceof Error ? error.message : String(error) };
+			}
+		}
+
 		const inputStyle = {
 			boxSizing: "border-box",
 			height: 32,
@@ -319,7 +353,7 @@ window.__ModuleLoader__.load({
 			...buttonBaseStyle,
 			border: "none",
 			background: "var(--dsw-alias-brand-primary)",
-			color: "var(--dsw-alias-label-on-brand, #ffffff)",
+			color: "var(--dsw-alias-label-on-color)",
 		};
 
 		/**
@@ -332,10 +366,13 @@ window.__ModuleLoader__.load({
 			const [draft, setDraft] = React.useState(null);
 			const [saving, setSaving] = React.useState(false);
 			const [failed, setFailed] = React.useState(false);
+			const [saveError, setSaveError] = React.useState("");
 			const [catalog, retry] = useCatalog(remote);
 			if (view === "summary") return translate("summary");
 			const state = form && form.state;
-			if (!state || state.status !== "ready") return h("p", { style: noteStyle }, translate("unavailable"));
+			if (!state) return h("p", { style: noteStyle }, translate("unavailable"));
+			if (state.status === "loading") return h("p", { style: noteStyle }, translate("loading"));
+			if (state.status !== "ready") return h("p", { style: noteStyle }, translate("unavailable"));
 			if (catalog.status === "loading") return h("p", { style: noteStyle }, translate("catalogLoading"));
 			if (catalog.status === "error") {
 				return h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
@@ -347,8 +384,11 @@ window.__ModuleLoader__.load({
 			const rows = draft ?? draftFrom(state.value);
 			const errors = draft ? draftErrors(draft) : [];
 			const locked = !state.writable;
+			const lockedStyle = { opacity: 0.5, cursor: "not-allowed" };
+			const saveDisabled = locked || !draft || errors.length > 0 || saving;
 			const change = (next) => {
 				setFailed(false);
+				setSaveError("");
 				setDraft(next);
 			};
 			const edit = (index, field, value) => change(rows.map((row, i) => {
@@ -358,20 +398,29 @@ window.__ModuleLoader__.load({
 				return { ...row, provider: value, ...(keepModel ? {} : { model: "" }) };
 			}));
 			const save = async () => {
+				if (!draft) return;
 				setSaving(true);
+				setSaveError("");
 				try {
-					const accepted = await form.mutate(rulesToOps(draft), state.revision);
-					if (accepted) setDraft(null);
-					else setFailed(true);
+					const result = await saveRules(form, draft, state.revision);
+					if (result.accepted) {
+						setFailed(false);
+						setDraft(null);
+					} else {
+						setFailed(true);
+						setSaveError(result.error);
+					}
 				} finally {
 					setSaving(false);
 				}
 			};
+			const ruleLabel = (index) => translate("ruleLabel", { index: index + 1 });
+			const fieldLabel = (index, name) => ruleLabel(index) + " " + translate(name);
 			const options = (choices) => choices.map((choice) => h("option", { key: choice.value, value: choice.value },
 				choice.unavailable ? choice.label + " (" + translate("unavailableOption") + ")" : choice.label));
 			const select = (index, name, choices, anyLabel) => h("select", {
 				value: rows[index][name].trim(),
-				"aria-label": translate(name),
+				"aria-label": fieldLabel(index, name),
 				disabled: locked,
 				style: selectStyle,
 				onChange: (event) => edit(index, name, event.target.value),
@@ -386,13 +435,19 @@ window.__ModuleLoader__.load({
 				maxLength: 5,
 				spellCheck: false,
 				autoComplete: "off",
-				"aria-label": translate(name),
+				"aria-label": fieldLabel(index, name),
 				disabled: locked,
 				style: inputStyle,
 				onChange: (event) => edit(index, name, event.target.value),
 			});
+			const enabledNow = !(state.value && state.value.enabled === false);
+			const statusSummary = translate("configNow", {
+				time: new Date().toISOString().slice(11, 16),
+				state: enabledNow ? translate("buttonOn") : translate("buttonOff"),
+			});
 
 			return h("div", { style: { display: "flex", flexDirection: "column", gap: 12 } },
+				h("p", { style: noteStyle }, statusSummary),
 				h("p", { style: noteStyle }, translate("hint")),
 				h("div", { style: { overflowX: "auto" } },
 					groups.length === 0 ? h("p", { style: noteStyle }, translate("catalogEmpty")) : null,
@@ -406,7 +461,12 @@ window.__ModuleLoader__.load({
 							h("span", { style: noteStyle }, translate("offPeakStart")),
 							h("span", { style: noteStyle }, translate("offPeakEnd")),
 							h("span")),
-					rows.map((row, index) => h("div", { key: index, style: rowStyle },
+					rows.map((row, index) => h("div", {
+						key: index,
+						style: rowStyle,
+						role: "group",
+						"aria-label": ruleLabel(index),
+					},
 						select(index, "provider", providerChoices(groups, row.provider), translate("anyProvider")),
 						select(index, "model", modelChoices(groups, row.provider, row.model), translate("anyModel")),
 						timeInput(index, "peakStart"),
@@ -415,17 +475,20 @@ window.__ModuleLoader__.load({
 						timeInput(index, "offPeakEnd"),
 						h("button", {
 							type: "button",
-							style: buttonBaseStyle,
+							style: locked ? { ...buttonBaseStyle, ...lockedStyle } : buttonBaseStyle,
 							disabled: locked,
+							"aria-label": ruleLabel(index) + " " + translate("remove"),
 							onClick: () => change(rows.filter((__, i) => i !== index)),
 						}, translate("remove"))))),
 				errors.map((message) => h("p", { key: message, style: errorStyle, role: "alert" }, message)),
-				failed ? h("p", { style: errorStyle, role: "alert" }, translate("saveFailed")) : null,
+				(failed || saveError)
+					? h("p", { style: errorStyle, role: "alert" }, translate("saveFailed") + (saveError ? " " + saveError : ""))
+					: null,
 				locked ? h("p", { style: noteStyle }, translate("readOnly")) : null,
 				h("div", { style: { display: "flex", gap: 8 } },
 					h("button", {
 						type: "button",
-						style: buttonBaseStyle,
+						style: locked ? { ...buttonBaseStyle, ...lockedStyle } : buttonBaseStyle,
 						disabled: locked,
 						onClick: () => change([...rows, {
 							provider: "",
@@ -438,8 +501,8 @@ window.__ModuleLoader__.load({
 					}, translate("add")),
 					h("button", {
 						type: "button",
-						style: buttonPrimaryStyle,
-						disabled: locked || !draft || errors.length > 0 || saving,
+						style: saveDisabled ? { ...buttonPrimaryStyle, ...lockedStyle } : buttonPrimaryStyle,
+						disabled: saveDisabled,
 						onClick: save,
 					}, saving ? translate("saving") : translate("save"))));
 		}
@@ -452,6 +515,7 @@ window.__ModuleLoader__.load({
 			utcTime: "",
 			nextChange: null,
 			error: "",
+			errorKind: null,
 			busy: false,
 		};
 
@@ -464,6 +528,7 @@ window.__ModuleLoader__.load({
 				utcTime: typeof body.utcTime === "string" ? body.utcTime : "",
 				nextChange: typeof body.nextChange === "string" ? body.nextChange : null,
 				error: "",
+				errorKind: null,
 				busy: typeof previous.busy === "boolean" ? previous.busy : false,
 			};
 		}
@@ -481,6 +546,7 @@ window.__ModuleLoader__.load({
 			const fetchImpl = options.fetch ?? ((...args) => globalThis.fetch(...args));
 			let state = { ...initialStatus };
 			let disposed = false;
+			let sequence = 0;
 			const listeners = new Set();
 			const snapshot = () => ({ ...state });
 			const publish = (patch) => {
@@ -488,24 +554,35 @@ window.__ModuleLoader__.load({
 				if (disposed) return;
 				for (const listener of [...listeners]) listener();
 			};
+			const fetchStatus = async () => {
+				const response = await fetchImpl(STATUS_URL, { headers: { accept: "application/json" } });
+				const body = await response.json();
+				if (!response.ok || body.ok === false) {
+					throw new Error(body && body.error ? body.error : "HTTP " + response.status);
+				}
+				return body;
+			};
 			const refresh = async () => {
+				if (state.busy) return;
+				const id = ++sequence;
+				if (state.status === "error") publish({ status: "loading", error: "", errorKind: null });
 				try {
-					const response = await fetchImpl(STATUS_URL, { headers: { accept: "application/json" } });
-					const body = await response.json();
-					if (!response.ok || body.ok === false) {
-						throw new Error(body && body.error ? body.error : "HTTP " + response.status);
-					}
+					const body = await fetchStatus();
+					if (disposed || id !== sequence) return;
 					publish(statusFields(body, state));
 				} catch (error) {
+					if (disposed || id !== sequence) return;
 					publish({
 						status: state.status === "ready" ? "ready" : "error",
 						error: errorMessage(error),
+						errorKind: "read",
 					});
 				}
 			};
 			const toggle = async () => {
 				if (state.busy || disposed) return;
-				publish({ busy: true });
+				const id = ++sequence;
+				publish({ busy: true, error: "", errorKind: null });
 				try {
 					const response = await fetchImpl(TOGGLE_URL, {
 						method: "POST",
@@ -516,9 +593,25 @@ window.__ModuleLoader__.load({
 					if (!response.ok || body.ok === false) {
 						throw new Error(body && body.error ? body.error : "HTTP " + response.status);
 					}
+					if (disposed || id !== sequence) return;
 					publish({ ...statusFields(body, state), busy: false });
 				} catch (error) {
-					publish({ busy: false, error: errorMessage(error) });
+					if (disposed || id !== sequence) return;
+					const message = errorMessage(error);
+					const reconcileId = ++sequence;
+					try {
+						const body = await fetchStatus();
+						if (disposed || reconcileId !== sequence) return;
+						publish({
+							...statusFields(body, state),
+							busy: false,
+							error: message,
+							errorKind: "toggle",
+						});
+					} catch {
+						if (disposed || reconcileId !== sequence) return;
+						publish({ busy: false, error: message, errorKind: "toggle" });
+					}
 				}
 			};
 			const subscribe = (listener) => {
@@ -532,18 +625,31 @@ window.__ModuleLoader__.load({
 			return { snapshot, subscribe, refresh, toggle, dispose };
 		}
 
-		function statusIcon(color) {
+		function statusIcon(color, enabled) {
 			return h("svg", {
 				viewBox: "0 0 20 20",
-				width: 16,
-				height: 16,
+				width: 18,
+				height: 18,
 				"aria-hidden": "true",
 				focusable: "false",
 				style: { flex: "0 0 auto", color },
 			},
 				h("circle", { cx: 9, cy: 10, r: 6.5, fill: "none", stroke: "currentColor", strokeWidth: 1.6 }),
 				h("path", { d: "M9 6.2v3.8l2.6 1.7", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" }),
-				h("path", { d: "M15.4 13.1a3.2 3.2 0 1 1-3.2-4.6 3.7 3.7 0 0 0 3.2 4.6Z", fill: "var(--dsw-alias-brand-primary)" }));
+				enabled
+					? h("path", { d: "M15.4 13.1a3.2 3.2 0 1 1-3.2-4.6 3.7 3.7 0 0 0 3.2 4.6Z", fill: "currentColor" })
+					: h("path", { d: "M4.4 4.4l11.2 11.2", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
+		}
+
+		/** Keyboard-initiated focus gets the visible ring; pointer focus does not. */
+		function focusVisible(event) {
+			const target = event && event.currentTarget;
+			if (!target || typeof target.matches !== "function") return true;
+			try {
+				return target.matches(":focus-visible");
+			} catch {
+				return true;
+			}
 		}
 
 		/**
@@ -581,54 +687,115 @@ window.__ModuleLoader__.load({
 				};
 			}, [store]);
 			const ready = snapshot.status === "ready";
-			const stateLabel = ready
-				? (snapshot.enabled ? translate("buttonOn") : translate("buttonOff"))
-				: translate("buttonLoading");
-			const hint = snapshot.error
-				? translate("buttonError") + " " + snapshot.error
-				: (snapshot.enabled ? translate("buttonHintOn") : translate("buttonHintOff"));
+			const errored = Boolean(snapshot.error) || snapshot.status === "error";
+			let stateLabel;
+			if (snapshot.busy) stateLabel = translate("buttonSaving");
+			else if (errored) stateLabel = translate("buttonRetry");
+			else if (!ready) stateLabel = translate("buttonLoading");
+			else stateLabel = snapshot.enabled ? translate("buttonOn") : translate("buttonOff");
+			const nextTime = utcClock(snapshot.nextChange);
+			let statusHint;
+			if (snapshot.busy) {
+				statusHint = translate("buttonSaving");
+			} else if (snapshot.error) {
+				statusHint = (snapshot.errorKind === "toggle" ? translate("buttonToggleError") : translate("buttonError"))
+					+ " " + snapshot.error;
+			} else if (snapshot.status === "error") {
+				statusHint = translate("buttonError");
+			} else if (!ready) {
+				statusHint = translate("buttonLoading");
+			} else {
+				statusHint = snapshot.enabled ? translate("buttonHintOn") : translate("buttonHintOff");
+				if (snapshot.enabled && nextTime) statusHint += " " + translate("buttonNextChange", { time: nextTime });
+			}
+			const hint = statusHint + " " + translate("buttonConfigureHint");
+			const disabled = snapshot.busy || !store || snapshot.status === "loading";
+			const errorColor = "var(--dsw-alias-state-error-primary)";
+			const iconColor = errored ? errorColor : snapshot.enabled ? "var(--dsw-alias-brand-primary)" : "currentColor";
+			const labelColor = errored ? errorColor : snapshot.enabled ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-tertiary)";
 			const style = {
+				boxSizing: "border-box",
+				position: "relative",
 				display: "flex",
 				alignItems: "center",
 				justifyContent: isWide ? "flex-start" : "center",
 				gap: 8,
-				width: isWide ? "100%" : 28,
-				height: 28,
-				padding: isWide ? "0 6px" : 0,
-				boxSizing: "border-box",
+				flex: "0 0 auto",
+				width: isWide ? "100%" : 36,
+				minWidth: 0,
+				maxWidth: "100%",
+				height: isWide ? 42 : 36,
+				margin: "4px 0",
+				padding: isWide ? "0 10px" : 0,
 				border: "none",
-				borderRadius: "var(--dsw-radius-md)",
-				background: hover && !snapshot.busy ? "var(--dsw-alias-interactive-bg-hover)" : "transparent",
+				borderRadius: isWide ? "var(--dsw-radius-md)" : "50%",
+				background: hover && !disabled ? "var(--dsw-alias-interactive-bg-hover)" : "transparent",
 				color: snapshot.enabled ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-label-tertiary)",
 				font: "inherit",
-				fontSize: 13,
-				lineHeight: "20px",
-				cursor: snapshot.busy ? "progress" : "pointer",
-				opacity: ready ? 1 : 0.75,
+				fontSize: 14,
+				lineHeight: "22px",
+				cursor: snapshot.busy ? "progress" : (disabled ? "default" : "pointer"),
+				opacity: snapshot.busy ? 0.6 : (snapshot.status === "loading" ? 0.75 : 1),
 				outline: focused ? "2px solid var(--dsw-alias-brand-primary)" : "none",
 				outlineOffset: -2,
+				overflow: "hidden",
 			};
 			return h("button", {
 				type: "button",
 				style,
 				"aria-label": translate("buttonAria") + ": " + stateLabel,
-				"aria-pressed": snapshot.enabled,
+				"aria-pressed": ready ? snapshot.enabled : undefined,
+				"aria-busy": snapshot.busy,
 				title: hint,
 				"data-peak-hours-toggle": "true",
-				disabled: snapshot.busy || !store,
+				disabled,
 				onMouseEnter: () => setHover(true),
 				onMouseLeave: () => setHover(false),
-				onFocus: () => setFocused(true),
+				onFocus: (event) => setFocused(focusVisible(event)),
 				onBlur: () => setFocused(false),
 				onClick: () => {
-					if (store && !snapshot.busy) void store.toggle();
+					if (!store || disabled) return;
+					if (errored || !ready) void store.refresh();
+					else void store.toggle();
 				},
 			},
-				statusIcon(snapshot.enabled ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-tertiary)"),
+				statusIcon(iconColor, snapshot.enabled),
 				isWide
-					? h("span", null,
-						h("span", { style: { whiteSpace: "nowrap" } }, translate("buttonLabel")),
-						h("span", { style: { marginLeft: 8, fontSize: 12, color: snapshot.enabled ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-tertiary)" } }, stateLabel))
+					? h("span", {
+						style: {
+							display: "flex",
+							alignItems: "center",
+							gap: 8,
+							flex: "1 1 auto",
+							minWidth: 0,
+							overflow: "hidden",
+						},
+					},
+						h("span", { style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, translate("buttonLabel")),
+						h("span", {
+							style: {
+								flex: "none",
+								marginLeft: "auto",
+								fontSize: 12,
+								lineHeight: "16px",
+								fontWeight: 600,
+								color: labelColor,
+							},
+						}, stateLabel))
+					: null,
+				errored && !isWide
+					? h("span", {
+						"aria-hidden": "true",
+						style: {
+							position: "absolute",
+							top: isWide ? 8 : 4,
+							right: isWide ? 10 : 4,
+							width: 6,
+							height: 6,
+							borderRadius: "50%",
+							background: errorColor,
+						},
+					})
 					: null);
 		}
 
@@ -682,6 +849,8 @@ window.__ModuleLoader__.load({
 		module.exports.modelChoices = modelChoices;
 		module.exports.loadCatalog = loadCatalog;
 		module.exports.rulesToOps = rulesToOps;
+		module.exports.saveRules = saveRules;
+		module.exports.utcClock = utcClock;
 		module.exports.createStatusStore = createStatusStore;
 		module.exports.RulesPage = RulesPage;
 		module.exports.PeakHoursButton = PeakHoursButton;

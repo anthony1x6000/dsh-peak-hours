@@ -75,10 +75,15 @@ Sessions with a normal closed turn and no active goal stay idle.
   `/api/peak-hours/toggle`. The toggle writes the volatile `enabled` field
   through the settings service (or the config editor fallback), so the change
   applies live. The button shows On/Off when the sidebar is wide and an icon
-  with `aria-pressed` when collapsed.
+  when collapsed; `aria-pressed` is exposed once the state is known. Failed
+  reads or toggles surface a visible Retry state, a compact error indicator in
+  the collapsed rail, and a tooltip with the failure and the configuration
+  path. The tooltip also shows the next schedule change when one is pending.
 - **Plugins page row**: `dsh-peak-hours#peak-hours` renders the rules table,
   loading provider and model choices from the host model catalog. It uses one
-  atomic `rules` set operation and reports host validation failures inline.
+  atomic `rules` set operation, shows the current UTC time and enabled state,
+  labels each field and row by rule number, and reports rejected or failed
+  saves inline.
 - **Host config**: `enabled` and `rules` are volatile. Malformed runtime rule
   updates are logged and ignored (the plugin falls back to no rules) until a
   valid update arrives.
