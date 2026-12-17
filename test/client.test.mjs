@@ -33,8 +33,10 @@ function textOf(node) {
 
 function makeCatalog(groups) {
   return {
-    async catalog() {
-      return { ok: true, value: { groups } }
+    models: {
+      async catalog() {
+        return { ok: true, value: { groups } }
+      },
     },
   }
 }
@@ -420,13 +422,13 @@ describe('sidebar button render', () => {
     assert.equal(on.props.disabled, false)
     assert.match(textOf(on), /buttonLabel/)
     assert.match(textOf(on), /buttonOn/)
-    assert.equal(on.props.children[1].props.children[1].props.children, 'buttonOn')
+    assert.equal(on.children[1].props.children[1].props.children, 'buttonOn')
 
     const off = client.PeakHoursButton({ t: (key) => key, wide: false, store: storeWith(false) })
     assert.equal(off.props['aria-pressed'], false)
     assert.equal(off.props['aria-label'], 'buttonAria: buttonOff')
     assert.match(off.props.title, /buttonHintOff/)
-    assert.equal(off.props.children[1], null)
+    assert.equal(off.children[1], null)
   })
 
   it('shows a loading label and disables with no store', () => {

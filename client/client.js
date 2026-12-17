@@ -135,8 +135,8 @@ window.__ModuleLoader__.load({
 			const seen = new Set();
 			rows.forEach((row, index) => {
 				const label = "Rule " + (index + 1);
-				const provider = row.provider.trim();
-				const model = row.model.trim();
+				const provider = (row.provider ?? "").trim();
+				const model = (row.model ?? "").trim();
 				if (!provider && !model) errors.push(label + ": needs a provider or model");
 				const key = (provider || "*") + "/" + (model || "*");
 				if ((provider || model) && seen.has(key)) errors.push(label + ": duplicate of another rule (" + key + ")");
