@@ -152,6 +152,57 @@ describe('PeakGate', () => {
     assert.equal(clock.pending().length, 1)
     assert.equal(clock.pending()[0].at, at('2026-01-02T09:00:00Z'))
   })
+
+  it('walks multiple windows and skips masked days, logging every peak window', async () => {
+    const rules = normalizeRules([{
+      provider: 'p',
+      model: 'm',
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    }])
+    const log = makeLogger()
+    const { clock, gate } = setup({ now: at('2026-01-01T00:00:00Z'), rules, log })
+    // New Year's Day is a holiday, so the first hold starts on Friday.
+    assert.equal(gate.shouldHold(route), false)
+    assert.equal(clock.pending()[0].at, at('2026-01-02T01:00:00Z'))
+    clock.advanceTo(at('2026-01-02T01:30:00Z'))
+    await flush()
+    assert.equal(gate.shouldHold(route), true)
+    const wait = track(gate.wait(route))
+    await flush()
+    assert.equal(log.messages.filter((entry) => entry[0] === 'info').some((entry) =>
+      /01:00-04:00, 06:00-10:00 UTC/.test(entry[1]) && /Mon-Fri/.test(entry[1])), true)
+    assert.equal(wait.settled, false)
+    clock.advanceTo(at('2026-01-02T04:00:00Z'))
+    await flush()
+    assert.equal(wait.settled, true)
+    assert.equal(gate.shouldHold(route), false)
+    assert.equal(clock.pending()[0].at, at('2026-01-02T06:00:00Z'))
+  })
+
+  it('does not hold a masked route out of peak and holds an overnight tail until midnight', async () => {
+    const fridayNights = normalizeRules([{
+      provider: 'p',
+      model: 'm',
+      windows: [{ start: '22:00', end: '06:00' }],
+      weekdays: [5],
+    }])
+    const { clock, gate, state } = setup({ now: at('2026-01-09T12:00:00Z'), rules: fridayNights })
+    assert.equal(gate.shouldHold(route), false)
+    assert.equal(clock.pending()[0].at, at('2026-01-09T22:00:00Z'))
+    clock.advanceTo(at('2026-01-09T22:30:00Z'))
+    await flush()
+    assert.equal(gate.shouldHold(route), true)
+    const wait = track(gate.wait(route))
+    await flush()
+    clock.advanceTo(at('2026-01-10T00:00:00Z'))
+    await flush()
+    assert.equal(wait.settled, true)
+    assert.equal(clock.pending()[0].at, at('2026-01-16T00:00:00Z'))
+    state.rules = []
+    gate.refresh()
+  })
 })
 
 function options(gate) {

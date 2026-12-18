@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { buildStatus, makeRoutes } from '../lib/routes.js'
+import { normalizeRules } from '../lib/schedule.js'
 import { makeRequest, makeResponse } from './helpers.mjs'
 
 const at = (iso) => Date.parse(iso)
@@ -214,6 +215,9 @@ describe('status payload', () => {
         provider: 'p',
         model: 'm',
         active: true,
+        windows: [{ start: '09:00', end: '17:00' }],
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        holidays: [],
         peakStart: '09:00',
         peakEnd: '17:00',
         offPeakStart: '17:00',
@@ -223,12 +227,44 @@ describe('status payload', () => {
         provider: 'q',
         model: 'n',
         active: false,
+        windows: [],
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        holidays: [],
         peakStart: null,
         peakEnd: null,
         offPeakStart: null,
         offPeakEnd: null,
       },
     ])
+  })
+
+  it('reports multi-window, weekday, and holiday schedules', () => {
+    const rules = normalizeRules([{
+      provider: 'deepseek',
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    }])
+    const status = buildStatus({
+      enabled: true,
+      rules,
+      now: at('2026-01-05T04:30:00Z'),
+      held: 0,
+      pendingResumes: 0,
+    })
+    assert.equal(status.nextChange, '2026-01-05T06:00:00.000Z')
+    assert.deepEqual(status.rules, [{
+      provider: 'deepseek',
+      model: null,
+      active: true,
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+      peakStart: '01:00',
+      peakEnd: '04:00',
+      offPeakStart: null,
+      offPeakEnd: null,
+    }])
   })
 
   it('reports no next boundary while disabled', () => {

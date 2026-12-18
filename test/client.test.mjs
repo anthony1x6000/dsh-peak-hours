@@ -152,9 +152,12 @@ describe('draft helpers', () => {
           peakEnd: '17:00',
           offPeakStart: '17:00',
           offPeakEnd: '09:00',
+          windows: '',
+          weekdays: '',
+          holidays: '',
         },
-        { provider: 'p', model: '', peakStart: '', peakEnd: '', offPeakStart: '', offPeakEnd: '' },
-        { provider: 'p', model: '', peakStart: '00:00', peakEnd: '24:00', offPeakStart: '', offPeakEnd: '' },
+        { provider: 'p', model: '', peakStart: '', peakEnd: '', offPeakStart: '', offPeakEnd: '', windows: '', weekdays: '', holidays: '' },
+        { provider: 'p', model: '', peakStart: '00:00', peakEnd: '24:00', offPeakStart: '', offPeakEnd: '', windows: '', weekdays: '', holidays: '' },
       ],
     )
   })
@@ -162,6 +165,122 @@ describe('draft helpers', () => {
   it('yields no rows when nothing is saved yet', () => {
     assert.deepEqual(client.draftFrom(undefined), [])
     assert.deepEqual(client.draftFrom({}), [])
+  })
+
+  it('renders multi-window rules as editable windows, weekday masks, and holiday text', () => {
+    assert.deepEqual(client.draftFrom({
+      rules: [{
+        provider: 'p',
+        model: 'm',
+        windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+        weekdays: [1, 2, 3, 4, 5],
+        holidays: ['2026-01-01', '2026-02-16'],
+      }],
+    }), [{
+      provider: 'p',
+      model: 'm',
+      peakStart: '',
+      peakEnd: '',
+      offPeakStart: '',
+      offPeakEnd: '',
+      windows: '01:00–04:00, 06:00–10:00',
+      weekdays: '1, 2, 3, 4, 5',
+      holidays: '2026-01-01, 2026-02-16',
+    }])
+  })
+
+  it('writes windows, weekdays, and holidays back as structured rule fields', () => {
+    assert.deepEqual(client.rulesToOps([{
+      provider: ' p ',
+      model: '',
+      peakStart: '',
+      peakEnd: '',
+      offPeakStart: '',
+      offPeakEnd: '',
+      windows: '01:00–04:00, 06:00–10:00',
+      weekdays: '1-5',
+      holidays: '2026-01-01, 2026-02-16',
+    }]), [{
+      op: 'set',
+      path: ['rules'],
+      value: [{
+        provider: 'p',
+        windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+        weekdays: [1, 2, 3, 4, 5],
+        holidays: ['2026-01-01', '2026-02-16'],
+      }],
+    }])
+  })
+
+  it('parses window lists, weekday masks, holiday dates, and weekday labels', () => {
+    assert.deepEqual(client.parseWindowListText(' 01:00-04:00, 06:00–10:00 '), {
+      valid: true,
+      error: '',
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+    })
+    assert.equal(client.parseWindowListText('').valid, false)
+    assert.equal(client.parseWindowListText('01:00').valid, false)
+    assert.equal(client.parseWindowListText('01:00-01:00').valid, false)
+    assert.equal(client.parseWindowListText('24:00-04:00').valid, false)
+
+    assert.deepEqual(client.parseWeekdaysText(''), { valid: true, days: [1, 2, 3, 4, 5, 6, 7] })
+    assert.deepEqual(client.parseWeekdaysText('Mon-Fri'), { valid: true, days: [1, 2, 3, 4, 5] })
+    assert.deepEqual(client.parseWeekdaysText('mon-sun'), { valid: true, days: [1, 2, 3, 4, 5, 6, 7] })
+    assert.deepEqual(client.parseWeekdaysText('5, 1, 1'), { valid: true, days: [1, 5] })
+    for (const bad of ['0', '8', 'fri-mon', '1--5', 'nope']) {
+      assert.equal(client.parseWeekdaysText(bad).valid, false, bad)
+    }
+
+    assert.deepEqual(client.parseHolidaysText('2026-01-01, 2026-01-01'), {
+      valid: true,
+      holidays: ['2026-01-01'],
+    })
+    assert.deepEqual(client.parseHolidaysText(''), { valid: true, holidays: [] })
+    for (const bad of ['2026-02-30', '01-01-2026', '2026-1-1']) {
+      assert.equal(client.parseHolidaysText(bad).valid, false, bad)
+    }
+
+    assert.equal(client.weekdayMaskLabel([1, 2, 3, 4, 5]), 'Mon-Fri')
+    assert.equal(client.weekdayMaskLabel([1, 2, 3, 4, 5, 6, 7]), '')
+    assert.equal(client.weekdayMaskLabel([5]), 'Fri')
+  })
+
+  it('rejects mixing windows with legacy fields and malformed masks in the table', () => {
+    assert.match(
+      client.draftErrors([{
+        provider: 'p', model: '', peakStart: '09:00', peakEnd: '17:00', offPeakStart: '', offPeakEnd: '',
+        windows: '01:00-04:00', weekdays: '', holidays: '',
+      }]).join(),
+      /cannot both be set/,
+    )
+    assert.match(
+      client.draftErrors([{
+        provider: 'p', model: '', peakStart: '', peakEnd: '', offPeakStart: '04:00', offPeakEnd: '01:00',
+        windows: '01:00-04:00', weekdays: '', holidays: '',
+      }]).join(),
+      /derived/,
+    )
+    assert.match(
+      client.draftErrors([{
+        provider: 'p', model: '', peakStart: '', peakEnd: '', offPeakStart: '', offPeakEnd: '',
+        windows: '01:00-01:00', weekdays: '', holidays: '',
+      }]).join(),
+      /peak windows must be/,
+    )
+    assert.match(
+      client.draftErrors([{
+        provider: 'p', model: '', peakStart: '09:00', peakEnd: '17:00', offPeakStart: '', offPeakEnd: '',
+        windows: '', weekdays: '0', holidays: '',
+      }]).join(),
+      /weekdays must use/,
+    )
+    assert.match(
+      client.draftErrors([{
+        provider: 'p', model: '', peakStart: '09:00', peakEnd: '17:00', offPeakStart: '', offPeakEnd: '',
+        windows: '', weekdays: '', holidays: '2026-02-30',
+      }]).join(),
+      /holidays must be/,
+    )
   })
 
   it('writes the whole rules array with one set op, trimmed, blank fields omitted', () => {
@@ -1019,6 +1138,30 @@ describe('schedule list render', () => {
     assert.equal(toggled.length, 0)
   })
 
+  it('labels multi-window schedules with the weekday mask and holiday count', () => {
+    const multiRules = [{
+      provider: 'deepseek',
+      model: null,
+      active: true,
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    }]
+    const tree = client.buildProviderTree(groups, multiRules)
+    const node = client.ScheduleList({
+      t: keyT,
+      tree,
+      catalog: { status: 'ready', groups },
+      expanded: {},
+      onToggleExpand: () => {},
+      onSelect: () => {},
+      onRetryCatalog: () => {},
+      disabled: false,
+    })
+    const text = textOf(node)
+    assert.match(text, /01:00–04:00, 06:00–10:00 UTC · Mon-Fri · scheduleHolidays 1/)
+  })
+
   it('handles catalog loading, failure with retry, and empty catalog states while keeping saved rules', () => {
     const loading = setup({ catalog: { status: 'loading' }, expanded: {} })
     const loadingText = textOf(loading.node)
@@ -1180,6 +1323,136 @@ describe('schedule editor render', () => {
     for (const input of findAll(node, (entry) => entry.type === 'input')) {
       assert.equal(input.props.disabled, true)
     }
+  })
+
+  it('edits multiple windows, weekday toggles, holidays, and the DeepSeek preset', () => {
+    const calls = { window: [], add: 0, remove: [], weekday: [], holidays: [], preset: 0, save: 0 }
+    const node = client.ScheduleEditor(editorProps({
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidaysText: '2026-01-01, 2026-02-16',
+      onWindowChange: (index, part, value) => calls.window.push([index, part, value]),
+      onAddWindow: () => { calls.add += 1 },
+      onRemoveWindow: (index) => calls.remove.push(index),
+      onWeekdayToggle: (day) => calls.weekday.push(day),
+      onHolidaysChange: (value) => calls.holidays.push(value),
+      onApplyPreset: () => { calls.preset += 1 },
+      onSave: () => { calls.save += 1 },
+    }))
+    const text = textOf(node)
+    assert.match(text, /editorWindowStart 1/)
+    assert.match(text, /editorWindowEnd 2/)
+    assert.match(text, /01:00–04:00, 06:00–10:00/)
+    assert.match(text, /editorPreviewWindows 01:00–04:00, 06:00–10:00 Mon-Fri/)
+    assert.match(text, /editorPreviewHolidays 2/)
+    assert.match(text, /Mon-Fri/)
+    assert.match(text, /2026-01-01, 2026-02-16/)
+    assert.match(text, /editorPresetDeepSeek/)
+    assert.match(text, /editorAddWindow/)
+    const inputs = findAll(node, (entry) => entry.type === 'input')
+    assert.equal(inputs.length, 5)
+    assert.equal(inputs[0].props.value, '01:00')
+    assert.equal(inputs[0].props['aria-label'], 'editorWindowStart 1')
+    assert.equal(inputs[1].props['aria-label'], 'editorWindowEnd 1')
+    assert.equal(inputs[3].props.value, '06:00')
+    assert.equal(inputs[4].props['aria-label'], 'editorWindowEnd 2')
+    inputs[4].props.onChange({ target: { value: '11:00' } })
+    assert.deepEqual(calls.window, [[1, 'end', '11:00']])
+    const weekdayButton = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props['aria-label'] === 'editorWeekdayAria Fri')
+    weekdayButton.props.onClick()
+    assert.deepEqual(calls.weekday, [5])
+    assert.equal(weekdayButton.props['aria-pressed'], true)
+    const holidayInput = findOne(node, (entry) => entry.type === 'input' && entry.props['aria-label'] === 'editorHolidays')
+    holidayInput.props.onChange({ target: { value: '2026-01-02' } })
+    assert.deepEqual(calls.holidays, ['2026-01-02'])
+    findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorAddWindow').props.onClick()
+    assert.equal(calls.add, 1)
+    const removeWindowButtons = findAll(node, (entry) => entry.type === 'button' && entry.props && /^editorRemoveWindow/.test(String(entry.props['aria-label'])))
+    assert.equal(removeWindowButtons.length, 2)
+    removeWindowButtons[1].props.onClick()
+    assert.deepEqual(calls.remove, [1])
+    findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorPresetDeepSeek').props.onClick()
+    assert.equal(calls.preset, 1)
+    findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorSave').props.onClick()
+    assert.equal(calls.save, 1)
+  })
+
+  it('keeps the DeepSeek preset clickable when the current draft fields are invalid', () => {
+    let preset = 0
+    const node = client.ScheduleEditor(editorProps({
+      start: '',
+      end: '17:00',
+      windows: [{ start: '', end: '17:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidaysText: '',
+      onApplyPreset: () => { preset += 1 },
+    }))
+    const saveButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorSave')
+    assert.equal(saveButton.props.disabled, true)
+    const presetButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorPresetDeepSeek')
+    assert.equal(presetButton.props.disabled, false)
+    presetButton.props.onClick()
+    assert.equal(preset, 1)
+  })
+
+  it('builds structured save and preset payloads from editor state', () => {
+    const state = {
+      kind: 'model',
+      provider: 'deepseek',
+      model: 'deepseek-v4.1-flash',
+      windows: [
+        { start: ' 1:00 ', end: '4:00' },
+        { start: '06:00', end: '10:00' },
+      ],
+      weekdays: [1, 2, 3, 4, 5],
+      holidaysText: '2026-01-01, 2026-02-16',
+    }
+    assert.deepEqual(client.editorSchedulePayload(state), {
+      valid: true,
+      error: '',
+      payload: {
+        action: 'set',
+        provider: 'deepseek',
+        model: 'deepseek-v4.1-flash',
+        windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+        weekdays: [1, 2, 3, 4, 5],
+        holidays: ['2026-01-01', '2026-02-16'],
+      },
+    })
+    assert.deepEqual(client.editorPresetPayload({ kind: 'provider', provider: 'p', model: '' }), {
+      action: 'set',
+      provider: 'p',
+      model: '',
+      preset: 'deepseek',
+    })
+    const shared = client.editorPresetPayload({ kind: 'shared', provider: 'p', model: 'm' })
+    assert.equal(shared.provider, '')
+    assert.equal(shared.model, 'm')
+    assert.equal(client.editorSchedulePayload({ ...state, windows: [{ start: '01:00', end: '01:00' }] }).valid, false)
+    assert.equal(client.editorSchedulePayload({ ...state, holidaysText: 'nope' }).error, 'editorErrorHolidays')
+  })
+
+  it('seeds editor state from exact windows or legacy single windows', () => {
+    assert.deepEqual(client.editorStateFrom({
+      active: true,
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    }), {
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    })
+    assert.deepEqual(client.editorStateFrom({ active: true, peakStart: '22:00', peakEnd: '06:00' }), {
+      windows: [{ start: '22:00', end: '06:00' }],
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
+      holidays: [],
+    })
+    assert.deepEqual(client.editorStateFrom(undefined), {
+      windows: [{ start: '09:00', end: '17:00' }],
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
+      holidays: [],
+    })
   })
 })
 

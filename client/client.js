@@ -28,6 +28,12 @@ window.__ModuleLoader__.load({
 		const SCHEDULE_URL = "/api/peak-hours/schedule";
 		const DEFAULT_PEAK_START = "09:00";
 		const DEFAULT_PEAK_END = "17:00";
+		const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
+		const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+		const WEEKDAY_NAMES = {
+			mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, wednesday: 3,
+			thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6, sun: 7, sunday: 7,
+		};
 
 		const en = {
 			summary: "Hold matching model calls during their UTC peak hours and resume conversations off-peak.",
@@ -62,7 +68,7 @@ window.__ModuleLoader__.load({
 			buttonAria: "Open peak-hours settings",
 			buttonHintOn: "Peak hours are on. Matching model calls wait until their off-peak window.",
 			buttonHintOff: "Peak hours are off. Model calls are not held.",
-			buttonConfigureHint: "Open peak hours to choose a provider or model and set its UTC peak window.",
+			buttonConfigureHint: "Open peak hours to choose a provider or model and set its UTC peak windows.",
 			buttonLoading: "Loading…",
 			buttonSaving: "Saving…",
 			buttonRetry: "Retry",
@@ -70,7 +76,7 @@ window.__ModuleLoader__.load({
 			buttonToggleError: "Could not toggle peak-hours scheduling.",
 			buttonNextChange: "Next schedule change at {time} UTC.",
 			panelTitle: "Peak hours",
-			panelSubtitle: "Pick a provider or model and set its UTC peak window.",
+			panelSubtitle: "Pick a provider or model and set its UTC peak windows.",
 			panelHint: "Click a time to edit that schedule. Expand a provider to set model-specific hours.",
 			panelClose: "Close peak-hours settings",
 			panelNow: "Current UTC time {time}.",
@@ -103,7 +109,7 @@ window.__ModuleLoader__.load({
 			editorPreviewOvernight: "Pauses from {start} to {end} UTC and ends the next day.",
 			editorInheritedProvider: "Currently inherits {provider}: {start}–{end} UTC.",
 			editorInheritedShared: "Currently inherits the model-wide schedule: {start}–{end} UTC.",
-			editorInactiveHint: "This rule is currently off. Save a peak window to turn it on.",
+			editorInactiveHint: "This rule is currently off. Save at least one peak window to turn it on.",
 			editorRemoveHint: "Removing the rule turns these peak hours off; any inherited schedule applies again.",
 			editorSave: "Save schedule",
 			editorRemove: "Remove schedule",
@@ -113,6 +119,27 @@ window.__ModuleLoader__.load({
 			editorErrorSame: "Peak start and peak end must differ.",
 			editorSaveFailed: "Could not save the schedule.",
 			editorRemoveFailed: "Could not remove the schedule.",
+			windows: "Peak windows (UTC)",
+			weekdays: "Weekdays (ISO 1-7)",
+			holidays: "Excluded holidays (UTC)",
+			windowColumnsHint: "Peak windows use commas: 01:00-04:00, 06:00-10:00. Weekdays use ISO numbers 1-7 (1=Monday); blank means every day. Holidays are comma-separated YYYY-MM-DD UTC dates, excluded all day.",
+			editorWindowStart: "Peak start {index} (UTC)",
+			editorWindowEnd: "Peak end {index} (UTC)",
+			editorAddWindow: "Add window",
+			editorRemoveWindow: "Remove window {index}",
+			editorWeekdayAria: "Toggle {day}",
+			editorHolidays: "Excluded holidays (UTC)",
+			editorHolidaysPlaceholder: "YYYY-MM-DD, ...",
+			editorPresetDeepSeek: "Apply DeepSeek preset",
+			editorPresetHint: "DeepSeek: 01:00–04:00 and 06:00–10:00 UTC, Monday–Friday, excluding Chinese public holidays.",
+			editorPreviewWindows: "Peak windows: {windows}; active on {days}.",
+			editorPreviewHolidays: "Excluding {count} holidays.",
+			everyDay: "every day",
+			editorErrorHolidays: "Enter holidays as comma-separated UTC dates (YYYY-MM-DD).",
+			editorErrorWeekdays: "Choose at least one weekday.",
+			editorInheritedProviderWide: "Currently inherits {provider}: {windows}.",
+			editorInheritedSharedWide: "Currently inherits the model-wide schedule: {windows}.",
+			scheduleHolidays: "{count} holidays",
 		};
 		const zh = {
 			summary: "在匹配模型的高峰时段（UTC）暂停模型调用，并在高峰结束后自动恢复对话。",
@@ -198,6 +225,27 @@ window.__ModuleLoader__.load({
 			editorErrorSame: "高峰开始和结束时间不能相同。",
 			editorSaveFailed: "无法保存日程。",
 			editorRemoveFailed: "无法移除日程。",
+			windows: "高峰区间（UTC）",
+			weekdays: "星期（ISO 1-7）",
+			holidays: "排除节假日（UTC）",
+			windowColumnsHint: "高峰区间用逗号分隔：01:00-04:00, 06:00-10:00。星期使用 ISO 数字 1-7（1=周一），留空表示每天。节假日为逗号分隔的 YYYY-MM-DD UTC 日期，全天排除。",
+			editorWindowStart: "高峰开始 {index}（UTC）",
+			editorWindowEnd: "高峰结束 {index}（UTC）",
+			editorAddWindow: "添加区间",
+			editorRemoveWindow: "移除区间 {index}",
+			editorWeekdayAria: "切换 {day}",
+			editorHolidays: "排除节假日（UTC）",
+			editorHolidaysPlaceholder: "YYYY-MM-DD, ...",
+			editorPresetDeepSeek: "应用 DeepSeek 预设",
+			editorPresetHint: "DeepSeek：UTC 01:00–04:00 与 06:00–10:00，周一至周五，排除中国法定节假日。",
+			editorPreviewWindows: "高峰区间：{windows}；生效日：{days}。",
+			editorPreviewHolidays: "排除 {count} 个节假日。",
+			everyDay: "每天",
+			editorErrorHolidays: "节假日应为逗号分隔的 UTC 日期（YYYY-MM-DD）。",
+			editorErrorWeekdays: "请至少选择一个星期。",
+			editorInheritedProviderWide: "当前继承 {provider}：{windows}。",
+			editorInheritedSharedWide: "当前继承模型级日程：{windows}。",
+			scheduleHolidays: "{count} 个节假日",
 		};
 
 		/**
@@ -206,14 +254,26 @@ window.__ModuleLoader__.load({
 		 */
 		function draftFrom(value) {
 			const rules = value && Array.isArray(value.rules) ? value.rules : [];
-			return rules.map((rule) => ({
-				provider: rule.provider ?? "",
-				model: rule.model ?? "",
-				peakStart: rule.peakStart ?? "",
-				peakEnd: rule.peakEnd ?? "",
-				offPeakStart: rule.offPeakStart ?? "",
-				offPeakEnd: rule.offPeakEnd ?? "",
-			}));
+			return rules.map((rule) => {
+				const rawWindows = Array.isArray(rule.windows) ? rule.windows.filter((window) =>
+					window && typeof window.start === "string" && typeof window.end === "string") : [];
+				const hasWindows = rawWindows.length > 0;
+				const weekdays = Array.isArray(rule.weekdays) && rule.weekdays.length > 0 && rule.weekdays.length < 7
+					? rule.weekdays.join(", ")
+					: "";
+				const holidays = Array.isArray(rule.holidays) ? rule.holidays.join(", ") : "";
+				return {
+					provider: rule.provider ?? "",
+					model: rule.model ?? "",
+					peakStart: hasWindows ? "" : (rule.peakStart ?? ""),
+					peakEnd: hasWindows ? "" : (rule.peakEnd ?? ""),
+					offPeakStart: hasWindows ? "" : (rule.offPeakStart ?? ""),
+					offPeakEnd: hasWindows ? "" : (rule.offPeakEnd ?? ""),
+					windows: rawWindows.map((window) => window.start + "–" + window.end).join(", "),
+					weekdays,
+					holidays,
+				};
+			});
 		}
 
 		/** Parse HH:MM into UTC minutes; 24:00 is allowed only as an end bound. */
@@ -248,6 +308,133 @@ window.__ModuleLoader__.load({
 			return end > start ? end - start : 1440 - start + end;
 		}
 
+		function weekdayNumber(value) {
+			const text = String(value ?? "").trim().toLowerCase();
+			if (/^[1-7]$/.test(text)) return Number(text);
+			return WEEKDAY_NAMES[text];
+		}
+
+		/** Parse a comma-separated window list such as "01:00-04:00, 06:00-10:00". */
+		function parseWindowListText(value) {
+			const text = typeof value === "string" ? value.trim() : "";
+			if (text === "") return { valid: false, error: "editorErrorRequired", windows: [] };
+			const windows = [];
+			for (const part of text.split(",")) {
+				const token = part.trim();
+				if (token === "") return { valid: false, error: "editorErrorRequired", windows: [] };
+				const match = /^(.+?)[-–](.+)$/.exec(token);
+				if (!match) return { valid: false, error: "editorErrorStart", windows: [] };
+				const parsed = parseScheduleWindow(match[1], match[2]);
+				if (!parsed.valid) return { valid: false, error: parsed.error, windows: [] };
+				windows.push({ start: parsed.startText, end: parsed.endText });
+			}
+			return { valid: true, error: "", windows };
+		}
+
+		/** Parse weekday text: ISO numbers or names, comma/space separated, ranges allowed. */
+		function parseWeekdaysText(value) {
+			const text = typeof value === "string" ? value.trim() : "";
+			if (text === "") return { valid: true, days: [...ALL_WEEKDAYS] };
+			const days = new Set();
+			for (const token of text.split(/[,\s]+/)) {
+				if (token === "") continue;
+				const range = /^([^-–]+)[-–](.+)$/.exec(token);
+				if (range) {
+					const from = weekdayNumber(range[1]);
+					const to = weekdayNumber(range[2]);
+					if (from === undefined || to === undefined || from > to) {
+						return { valid: false, days: [] };
+					}
+					for (let day = from; day <= to; day += 1) days.add(day);
+					continue;
+				}
+				const day = weekdayNumber(token);
+				if (day === undefined) return { valid: false, days: [] };
+				days.add(day);
+			}
+			if (days.size === 0) return { valid: false, days: [] };
+			return { valid: true, days: [...days].sort((a, b) => a - b) };
+		}
+
+		function isHolidayDate(value) {
+			const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+			if (!match) return false;
+			const year = Number(match[1]);
+			const month = Number(match[2]);
+			const day = Number(match[3]);
+			const date = new Date(Date.UTC(year, month - 1, day));
+			return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+		}
+
+		/** Parse comma/space separated YYYY-MM-DD holiday dates into a sorted unique list. */
+		function parseHolidaysText(value) {
+			const text = typeof value === "string" ? value.trim() : "";
+			if (text === "") return { valid: true, holidays: [] };
+			const holidays = new Set();
+			for (const token of text.split(/[,\s]+/)) {
+				if (token === "") continue;
+				if (!isHolidayDate(token)) return { valid: false, holidays: [] };
+				holidays.add(token);
+			}
+			return { valid: true, holidays: [...holidays].sort() };
+		}
+
+		/** Concise weekday range label, e.g. "Mon-Fri", or "" for every day. */
+		function weekdayMaskLabel(days) {
+			const list = Array.isArray(days) && days.length > 0 ? [...days].sort((a, b) => a - b) : [...ALL_WEEKDAYS];
+			if (list.length === 7) return "";
+			const parts = [];
+			let start;
+			let previous;
+			for (const day of list) {
+				if (start === undefined) {
+					start = day;
+					previous = day;
+					continue;
+				}
+				if (day === previous + 1) {
+					previous = day;
+					continue;
+				}
+				parts.push(start === previous ? WEEKDAY_LABELS[start - 1] : WEEKDAY_LABELS[start - 1] + "-" + WEEKDAY_LABELS[previous - 1]);
+				start = day;
+				previous = day;
+			}
+			if (start !== undefined) {
+				parts.push(start === previous ? WEEKDAY_LABELS[start - 1] : WEEKDAY_LABELS[start - 1] + "-" + WEEKDAY_LABELS[previous - 1]);
+			}
+			return parts.join(", ");
+		}
+
+		function windowsText(windows) {
+			return windows.map((window) => window.start + "–" + window.end).join(", ");
+		}
+
+		/** Active windows of a saved/status rule, falling back to legacy peak fields. */
+		function windowsOfRule(rule) {
+			if (!rule || rule.active !== true) return [];
+			if (Array.isArray(rule.windows) && rule.windows.length > 0) {
+				const windows = [];
+				for (const window of rule.windows) {
+					if (window && typeof window.start === "string" && typeof window.end === "string"
+						&& window.start.trim() !== "" && window.end.trim() !== "") {
+						windows.push({ start: window.start.trim(), end: window.end.trim() });
+					}
+				}
+				if (windows.length > 0) return windows;
+			}
+			const legacy = activeWindowOf(rule);
+			return legacy ? [legacy] : [];
+		}
+
+		function ruleWeekdays(rule) {
+			return rule && Array.isArray(rule.weekdays) && rule.weekdays.length > 0 ? [...rule.weekdays] : [...ALL_WEEKDAYS];
+		}
+
+		function ruleHolidays(rule) {
+			return rule && Array.isArray(rule.holidays) ? [...rule.holidays] : [];
+		}
+
 		/**
 		 * Problems that would make the host refuse the table; empty when valid.
 		 * Mirrors lib/schedule.js validation so the form catches mistakes first.
@@ -264,6 +451,33 @@ window.__ModuleLoader__.load({
 				const key = (provider || "*") + "/" + (model || "*");
 				if ((provider || model) && seen.has(key)) errors.push(label + ": duplicate of another rule (" + key + ")");
 				seen.add(key);
+
+				const windowsTextValue = (row.windows ?? "").trim();
+				const weekdayText = (row.weekdays ?? "").trim();
+				const holidayText = (row.holidays ?? "").trim();
+				const weekdaysParsed = parseWeekdaysText(weekdayText);
+				if (!weekdaysParsed.valid) errors.push(label + ": weekdays must use ISO numbers 1-7");
+				const holidaysParsed = parseHolidaysText(holidayText);
+				if (!holidaysParsed.valid) errors.push(label + ": holidays must be YYYY-MM-DD UTC dates");
+				if (windowsTextValue !== "") {
+					const peakStartText = (row.peakStart ?? "").trim();
+					const peakEndText = (row.peakEnd ?? "").trim();
+					if (peakStartText !== "" || peakEndText !== "") {
+						errors.push(label + ": windows and peakStart/peakEnd cannot both be set");
+						return;
+					}
+					const offStartText = (row.offPeakStart ?? "").trim();
+					const offEndText = (row.offPeakEnd ?? "").trim();
+					if (offStartText !== "" || offEndText !== "") {
+						errors.push(label + ": off-peak fields are derived for windows rules");
+						return;
+					}
+					const parsedWindows = parseWindowListText(windowsTextValue);
+					if (!parsedWindows.valid) {
+						errors.push(label + ": peak windows must be HH:MM–HH:MM pairs separated by commas");
+					}
+					return;
+				}
 
 				const peakStartText = (row.peakStart ?? "").trim();
 				const peakEndText = (row.peakEnd ?? "").trim();
@@ -375,6 +589,20 @@ window.__ModuleLoader__.load({
 			const end = rule.peakEnd.trim();
 			if (start === "" || end === "") return null;
 			return { start, end };
+		}
+
+		/**
+		 * Editable multi-window editor state from a saved exact/inherited rule.
+		 * Legacy single-window rules become one window and the default weekday mask.
+		 */
+		function editorStateFrom(rule) {
+			const windows = windowsOfRule(rule);
+			const list = windows.length > 0 ? windows : [{ start: DEFAULT_PEAK_START, end: DEFAULT_PEAK_END }];
+			return {
+				windows: list.map((window) => ({ start: window.start, end: window.end })),
+				weekdays: ruleWeekdays(rule || { active: true }),
+				holidays: ruleHolidays(rule || {}),
+			};
 		}
 
 		function findRule(rules, provider, model) {
@@ -592,13 +820,32 @@ window.__ModuleLoader__.load({
 				const peakEnd = (row.peakEnd ?? "").trim();
 				const offPeakStart = (row.offPeakStart ?? "").trim();
 				const offPeakEnd = (row.offPeakEnd ?? "").trim();
-				return {
+				const windowsTextValue = (row.windows ?? "").trim();
+				const weekdayText = (row.weekdays ?? "").trim();
+				const holidayText = (row.holidays ?? "").trim();
+				const weekdays = weekdayText === "" ? undefined : parseWeekdaysText(weekdayText);
+				const holidays = holidayText === "" ? undefined : parseHolidaysText(holidayText);
+				const base = {
 					...(provider ? { provider } : {}),
 					...(model ? { model } : {}),
+				};
+				if (windowsTextValue !== "") {
+					const parsed = parseWindowListText(windowsTextValue);
+					return {
+						...base,
+						windows: parsed.windows,
+						...(weekdays && weekdays.valid && weekdayText !== "" ? { weekdays: weekdays.days } : {}),
+						...(holidays && holidays.valid && holidayText !== "" ? { holidays: holidays.holidays } : {}),
+					};
+				}
+				return {
+					...base,
 					...(peakStart ? { peakStart } : {}),
 					...(peakEnd ? { peakEnd } : {}),
 					...(offPeakStart ? { offPeakStart } : {}),
 					...(offPeakEnd ? { offPeakEnd } : {}),
+					...(weekdays && weekdays.valid && weekdayText !== "" ? { weekdays: weekdays.days } : {}),
+					...(holidays && holidays.valid && holidayText !== "" ? { holidays: holidays.holidays } : {}),
 				};
 			});
 			return [{ op: "set", path: ["rules"], value }];
@@ -629,10 +876,10 @@ window.__ModuleLoader__.load({
 		const selectStyle = { ...inputStyle, appearance: "auto" };
 		const rowStyle = {
 			display: "grid",
-			gridTemplateColumns: "minmax(110px, 1fr) minmax(110px, 1fr) 76px 76px 76px 76px auto",
+			gridTemplateColumns: "minmax(110px, 1fr) minmax(110px, 1fr) 76px 76px 76px 76px minmax(150px, 1.4fr) 100px minmax(120px, 1fr) auto",
 			gap: 8,
 			alignItems: "center",
-			minWidth: 760,
+			minWidth: 1240,
 		};
 		const noteStyle = { margin: 0, fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-label-tertiary)" };
 		const errorStyle = { ...noteStyle, color: "var(--dsw-alias-state-error-primary)" };
@@ -773,6 +1020,7 @@ window.__ModuleLoader__.load({
 			return h("div", { style: { display: "flex", flexDirection: "column", gap: 12 } },
 				h("p", { style: noteStyle }, statusSummary),
 				h("p", { style: noteStyle }, translate("hint")),
+				h("p", { style: noteStyle }, translate("windowColumnsHint")),
 				h("div", { style: { overflowX: "auto" } },
 					groups.length === 0 ? h("p", { style: noteStyle }, translate("catalogEmpty")) : null,
 					rows.length === 0
@@ -784,6 +1032,9 @@ window.__ModuleLoader__.load({
 							h("span", { style: noteStyle }, translate("peakEnd")),
 							h("span", { style: noteStyle }, translate("offPeakStart")),
 							h("span", { style: noteStyle }, translate("offPeakEnd")),
+							h("span", { style: noteStyle }, translate("windows")),
+							h("span", { style: noteStyle }, translate("weekdays")),
+							h("span", { style: noteStyle }, translate("holidays")),
 							h("span")),
 					rows.map((row, index) => h("div", {
 						key: index,
@@ -797,6 +1048,42 @@ window.__ModuleLoader__.load({
 						timeInput(index, "peakEnd"),
 						timeInput(index, "offPeakStart"),
 						timeInput(index, "offPeakEnd"),
+						h("input", {
+							value: rows[index].windows,
+							type: "text",
+							inputMode: "text",
+							placeholder: "01:00-04:00, 06:00-10:00",
+							spellCheck: false,
+							autoComplete: "off",
+							"aria-label": fieldLabel(index, "windows"),
+							disabled: locked,
+							style: inputStyle,
+							onChange: (event) => edit(index, "windows", event.target.value),
+						}),
+						h("input", {
+							value: rows[index].weekdays,
+							type: "text",
+							inputMode: "text",
+							placeholder: "1-5",
+							spellCheck: false,
+							autoComplete: "off",
+							"aria-label": fieldLabel(index, "weekdays"),
+							disabled: locked,
+							style: inputStyle,
+							onChange: (event) => edit(index, "weekdays", event.target.value),
+						}),
+						h("input", {
+							value: rows[index].holidays,
+							type: "text",
+							inputMode: "text",
+							placeholder: "YYYY-MM-DD, ...",
+							spellCheck: false,
+							autoComplete: "off",
+							"aria-label": fieldLabel(index, "holidays"),
+							disabled: locked,
+							style: inputStyle,
+							onChange: (event) => edit(index, "holidays", event.target.value),
+						}),
 						h("button", {
 							type: "button",
 							style: locked ? { ...buttonBaseStyle, ...lockedStyle } : buttonBaseStyle,
@@ -821,6 +1108,9 @@ window.__ModuleLoader__.load({
 							peakEnd: "17:00",
 							offPeakStart: "17:00",
 							offPeakEnd: "09:00",
+							windows: "",
+							weekdays: "",
+							holidays: "",
 						}]),
 					}, translate("add")),
 					h("button", {
@@ -1013,11 +1303,49 @@ window.__ModuleLoader__.load({
 			}
 		}
 
+		/** Build the schedule API payload for an editor state; returns validity and error key. */
+		function editorSchedulePayload(editor) {
+			const windows = editor.windows.map((entry) => parseScheduleWindow(entry.start, entry.end));
+			const invalidWindow = windows.find((entry) => !entry.valid);
+			if (invalidWindow) return { valid: false, error: invalidWindow.error, payload: null };
+			const holidays = parseHolidaysText(editor.holidaysText);
+			if (!holidays.valid) return { valid: false, error: "editorErrorHolidays", payload: null };
+			return {
+				valid: true,
+				error: "",
+				payload: {
+					action: "set",
+					provider: editor.kind === "shared" ? "" : editor.provider,
+					model: editor.kind === "provider" ? "" : editor.model,
+					windows: windows.map((entry) => ({ start: entry.startText, end: entry.endText })),
+					weekdays: [...editor.weekdays],
+					holidays: holidays.holidays,
+				},
+			};
+		}
+
+		/** Build the one-click DeepSeek preset payload for an editor state. */
+		function editorPresetPayload(editor) {
+			return {
+				action: "set",
+				provider: editor.kind === "shared" ? "" : editor.provider,
+				model: editor.kind === "provider" ? "" : editor.model,
+				preset: "deepseek",
+			};
+		}
+
 		function ruleDisplay(rule, translate) {
 			if (!rule) return { label: translate("scheduleSet"), active: false, configured: false };
-			const window = activeWindowOf(rule);
-			if (!window) return { label: translate("scheduleOff"), active: false, configured: true };
-			return { label: window.start + "–" + window.end + " UTC", active: true, configured: true, start: window.start, end: window.end };
+			const windows = windowsOfRule(rule);
+			if (windows.length === 0) return { label: translate("scheduleOff"), active: false, configured: true };
+			const range = windowsText(windows);
+			const days = weekdayMaskLabel(ruleWeekdays(rule));
+			const holidays = ruleHolidays(rule);
+			const extras = [];
+			if (days !== "") extras.push(days);
+			if (holidays.length > 0) extras.push(translate("scheduleHolidays", { count: holidays.length }));
+			const label = range + " UTC" + (extras.length > 0 ? " · " + extras.join(" · ") : "");
+			return { label, active: true, configured: true, start: windows[0].start, end: windows[0].end, windows, weekdays: ruleWeekdays(rule), holidays };
 		}
 
 		const scheduleRowStyle = {
@@ -1262,6 +1590,10 @@ window.__ModuleLoader__.load({
 				start,
 				end,
 				window,
+				windows: windowsProp,
+				weekdays: weekdaysProp,
+				holidays: holidaysProp,
+				holidaysText: holidaysTextProp,
 				saving,
 				error,
 				inheritedHint,
@@ -1270,6 +1602,12 @@ window.__ModuleLoader__.load({
 				disabled,
 				onStartChange,
 				onEndChange,
+				onWindowChange,
+				onAddWindow,
+				onRemoveWindow,
+				onWeekdayToggle,
+				onHolidaysChange,
+				onApplyPreset,
 				onSave,
 				onRemove,
 				onBack,
@@ -1278,6 +1616,18 @@ window.__ModuleLoader__.load({
 			const kind = target && target.kind ? target.kind : "provider";
 			const modelLabel = target && (target.modelLabel || target.model) ? (target.modelLabel || target.model) : "";
 			const providerLabel = target && (target.providerLabel || target.provider) ? (target.providerLabel || target.provider) : "";
+			const multi = Array.isArray(windowsProp) || Array.isArray(weekdaysProp) || Array.isArray(holidaysProp);
+			const windows = Array.isArray(windowsProp) && windowsProp.length > 0
+				? windowsProp
+				: [{ start: start ?? "", end: end ?? "" }];
+			const parsedWindows = windows.map((entry) => parseScheduleWindow(entry.start, entry.end));
+			const invalidWindow = parsedWindows.find((entry) => !entry.valid);
+			const days = Array.isArray(weekdaysProp) && weekdaysProp.length > 0 ? weekdaysProp : [...ALL_WEEKDAYS];
+			const holidayText = typeof holidaysTextProp === "string"
+				? holidaysTextProp
+				: (Array.isArray(holidaysProp) ? holidaysProp.join(", ") : "");
+			const holidaysParsed = parseHolidaysText(holidayText);
+			const holidayList = holidaysParsed.valid ? holidaysParsed.holidays : [];
 			let titleKey;
 			let subtitleKey;
 			if (kind === "shared") {
@@ -1292,17 +1642,24 @@ window.__ModuleLoader__.load({
 			}
 			const title = translate(titleKey, { model: modelLabel, provider: providerLabel });
 			const subtitle = translate(subtitleKey, { model: modelLabel, provider: providerLabel });
-			const invalid = !window || !window.valid;
+			const invalid = Boolean(invalidWindow) || !holidaysParsed.valid;
 			const saveDisabled = Boolean(invalid || saving || disabled);
 			const shownError = error
-				|| (invalid ? translate(window && window.error ? window.error : "editorErrorRequired") : "");
-			const preview = !invalid
-				? translate(window.overnight ? "editorPreviewOvernight" : "editorPreview", {
-					start: window.startText,
-					end: window.endText,
-				})
-				: "";
-			const field = (labelKey, value, change, key) => h("label", {
+				|| (invalidWindow ? translate(invalidWindow.error) : "")
+				|| (!holidaysParsed.valid ? translate("editorErrorHolidays") : "");
+			const preview = invalid
+				? ""
+				: multi
+					? translate("editorPreviewWindows", {
+						windows: windowsText(parsedWindows.map((entry) => ({ start: entry.startText, end: entry.endText }))),
+						days: weekdayMaskLabel(days) || translate("everyDay"),
+					})
+						+ (holidayList.length > 0 ? " " + translate("editorPreviewHolidays", { count: holidayList.length }) : "")
+					: translate(window && window.overnight ? "editorPreviewOvernight" : "editorPreview", {
+						start: window ? window.startText : "",
+						end: window ? window.endText : "",
+					});
+			const field = (labelKey, value, change, key, extra = {}) => h("label", {
 				key,
 				style: {
 					display: "flex",
@@ -1314,7 +1671,7 @@ window.__ModuleLoader__.load({
 					color: "var(--dsw-alias-label-secondary)",
 				},
 			},
-				h("span", null, translate(labelKey)),
+				h("span", null, extra.label ?? translate(labelKey)),
 				h("input", {
 					type: "text",
 					inputMode: "text",
@@ -1324,11 +1681,90 @@ window.__ModuleLoader__.load({
 					autoComplete: "off",
 					className: "ph-input",
 					value,
-					"aria-label": translate(labelKey),
+					"aria-label": extra.label ?? translate(labelKey),
 					disabled: Boolean(saving || disabled),
-					autoFocus: key === "start",
+					autoFocus: Boolean(extra.autoFocus),
 					onChange: (event) => change(event.target.value),
 				}));
+			const changeWindow = (index, part) => (value) => {
+				if (typeof onWindowChange === "function") onWindowChange(index, part, value);
+				else if (index === 0) {
+					if (part === "start" && typeof onStartChange === "function") onStartChange(value);
+					if (part === "end" && typeof onEndChange === "function") onEndChange(value);
+				}
+			};
+			const windowInputs = windows.map((entry, index) => {
+				const startLabel = index === 0 && !multi ? undefined : translate("editorWindowStart", { index: index + 1 });
+				const endLabel = index === 0 && !multi ? undefined : translate("editorWindowEnd", { index: index + 1 });
+				return h("div", {
+					key: "window-" + index,
+					style: { display: "flex", alignItems: "flex-end", gap: 8, minWidth: 0 },
+				},
+					h("div", { style: { display: "grid", flex: "1 1 auto", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8, minWidth: 0 } },
+						field("peakStart", entry.start, changeWindow(index, "start"), "start-" + index, {
+							label: startLabel,
+							autoFocus: index === 0,
+						}),
+						field("peakEnd", entry.end, changeWindow(index, "end"), "end-" + index, {
+							label: endLabel,
+						})),
+					multi && windows.length > 1
+						? h("button", {
+							type: "button",
+							className: "ph-btn",
+							"aria-label": translate("editorRemoveWindow", { index: index + 1 }),
+							disabled: Boolean(saving || disabled),
+							onClick: () => {
+								if (typeof onRemoveWindow === "function") onRemoveWindow(index);
+							},
+						}, "×")
+						: null);
+			});
+			const weekdayButtons = multi
+				? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+					h("span", { style: { fontSize: 12, lineHeight: "16px", color: "var(--dsw-alias-label-secondary)" } }, translate("weekdays")),
+					h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4 } },
+						ALL_WEEKDAYS.map((day) => h("button", {
+							key: "weekday-" + day,
+							type: "button",
+							className: "ph-btn",
+							"aria-pressed": days.includes(day),
+							"aria-label": translate("editorWeekdayAria", { day: WEEKDAY_LABELS[day - 1] }),
+							disabled: Boolean(saving || disabled),
+							onClick: () => {
+								if (typeof onWeekdayToggle === "function") onWeekdayToggle(day);
+							},
+						}, WEEKDAY_LABELS[day - 1]))),
+					h("p", { style: noteStyle }, translate("windowColumnsHint")))
+				: null;
+			const holidayField = multi
+				? h("label", {
+					style: {
+						display: "flex",
+						flexDirection: "column",
+						gap: 4,
+						minWidth: 0,
+						fontSize: 12,
+						lineHeight: "16px",
+						color: "var(--dsw-alias-label-secondary)",
+					},
+				},
+					h("span", null, translate("editorHolidays")),
+					h("input", {
+						type: "text",
+						inputMode: "text",
+						placeholder: translate("editorHolidaysPlaceholder"),
+						spellCheck: false,
+						autoComplete: "off",
+						className: "ph-input",
+						value: holidayText,
+						"aria-label": translate("editorHolidays"),
+						disabled: Boolean(saving || disabled),
+						onChange: (event) => {
+							if (typeof onHolidaysChange === "function") onHolidaysChange(event.target.value);
+						},
+					}))
+				: null;
 
 			return h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: "12px 14px 14px" } },
 				h("div", { style: { display: "flex", alignItems: "flex-start", gap: 8 } },
@@ -1343,10 +1779,30 @@ window.__ModuleLoader__.load({
 						h("p", { style: noteStyle }, subtitle))),
 				inactiveHint ? h("p", { style: noteStyle }, inactiveHint) : null,
 				inheritedHint ? h("p", { style: noteStyle }, inheritedHint) : null,
-				h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 } },
-					field("peakStart", start, onStartChange, "start"),
-					field("peakEnd", end, onEndChange, "end")),
+				h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } }, windowInputs),
+				multi
+					? h("button", {
+						type: "button",
+						className: "ph-btn",
+						disabled: Boolean(saving || disabled),
+						onClick: () => {
+							if (typeof onAddWindow === "function") onAddWindow();
+						},
+					}, translate("editorAddWindow"))
+					: null,
+				weekdayButtons,
+				holidayField,
 				h("p", { style: noteStyle }, translate("editorHint")),
+				typeof onApplyPreset === "function"
+					? h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+						h("button", {
+							type: "button",
+							className: "ph-btn",
+							disabled: Boolean(saving || disabled),
+							onClick: () => onApplyPreset(),
+						}, translate("editorPresetDeepSeek")),
+						h("p", { style: noteStyle }, translate("editorPresetHint")))
+					: null,
 				preview
 					? h("p", {
 						style: { ...noteStyle, color: "var(--dsw-alias-label-secondary)" },
@@ -1408,11 +1864,11 @@ window.__ModuleLoader__.load({
 				const provider = selection.provider || "";
 				const model = selection.model || "";
 				const exact = findRule(rules, provider, model);
-				let prefill = exact ? activeWindowOf(exact) : null;
-				if (!prefill && selection.kind === "model") {
-					const inherited = findRule(rules, "", model) || findRule(rules, provider, "");
-					prefill = inherited ? activeWindowOf(inherited) : null;
+				let source = exact;
+				if (!source && selection.kind === "model") {
+					source = findRule(rules, "", model) || findRule(rules, provider, "");
 				}
+				const seed = editorStateFrom(source);
 				setEditorError("");
 				setSaving(false);
 				setEditor({
@@ -1421,8 +1877,9 @@ window.__ModuleLoader__.load({
 					providerLabel: selection.providerLabel,
 					model: selection.model,
 					modelLabel: selection.modelLabel,
-					start: prefill ? prefill.start : DEFAULT_PEAK_START,
-					end: prefill ? prefill.end : DEFAULT_PEAK_END,
+					windows: seed.windows,
+					weekdays: seed.weekdays,
+					holidaysText: seed.holidays.join(", "),
 				});
 			};
 			const closeEditor = () => {
@@ -1430,27 +1887,62 @@ window.__ModuleLoader__.load({
 				setEditor(null);
 				setEditorError("");
 			};
-			const changeStart = (value) => {
+			const changeWindow = (index, part, value) => {
 				setEditorError("");
-				setEditor((current) => (current ? { ...current, start: value } : current));
+				setEditor((current) => {
+					if (!current) return current;
+					const windows = current.windows.map((entry, i) => (i === index ? { ...entry, [part]: value } : entry));
+					return { ...current, windows };
+				});
 			};
-			const changeEnd = (value) => {
+			const addWindow = () => {
 				setEditorError("");
-				setEditor((current) => (current ? { ...current, end: value } : current));
+				setEditor((current) => (current
+					? { ...current, windows: [...current.windows, { start: "", end: "" }] }
+					: current));
+			};
+			const removeWindow = (index) => {
+				setEditorError("");
+				setEditor((current) => {
+					if (!current || current.windows.length <= 1) return current;
+					return { ...current, windows: current.windows.filter((entry, i) => i !== index) };
+				});
+			};
+			const toggleWeekday = (day) => {
+				setEditorError("");
+				setEditor((current) => {
+					if (!current) return current;
+					const has = current.weekdays.includes(day);
+					const next = has ? current.weekdays.filter((value) => value !== day) : [...current.weekdays, day];
+					if (next.length === 0) return current;
+					return { ...current, weekdays: next.sort((a, b) => a - b) };
+				});
+			};
+			const changeHolidays = (value) => {
+				setEditorError("");
+				setEditor((current) => (current ? { ...current, holidaysText: value } : current));
 			};
 			const saveEditor = async () => {
 				if (!editor || saving || !store) return;
-				const window = parseScheduleWindow(editor.start, editor.end);
-				if (!window.valid) return;
+				const built = editorSchedulePayload(editor);
+				if (!built.valid) return;
 				setSaving(true);
 				setEditorError("");
-				const result = await store.saveSchedule({
-					action: "set",
-					provider: editor.kind === "shared" ? "" : editor.provider,
-					model: editor.kind === "provider" ? "" : editor.model,
-					peakStart: window.startText,
-					peakEnd: window.endText,
-				});
+				const result = await store.saveSchedule(built.payload);
+				if (!aliveRef.current) return;
+				setSaving(false);
+				if (result.ok) {
+					setEditor(null);
+					setEditorError("");
+				} else {
+					setEditorError(translate("editorSaveFailed") + (result.error ? " " + endSentence(result.error) : ""));
+				}
+			};
+			const applyPreset = async () => {
+				if (!editor || saving || !store) return;
+				setSaving(true);
+				setEditorError("");
+				const result = await store.saveSchedule(editorPresetPayload(editor));
 				if (!aliveRef.current) return;
 				setSaving(false);
 				if (result.ok) {
@@ -1489,27 +1981,30 @@ window.__ModuleLoader__.load({
 
 			let body;
 			if (editor) {
-				const window = parseScheduleWindow(editor.start, editor.end);
+				const parsedWindows = editor.windows.map((entry) => parseScheduleWindow(entry.start, entry.end));
 				const exactRule = findRule(rules, editor.provider || "", editor.model || "");
 				const hasExactRule = Boolean(exactRule);
+				const holidayState = parseHolidaysText(editor.holidaysText);
 				let inheritedHint = "";
 				if (editor.kind === "model" && !exactRule) {
 					const sharedRule = findRule(rules, "", editor.model || "");
 					const providerRule = findRule(rules, editor.provider || "", "");
 					const inheritedRule = sharedRule || providerRule;
-					const inheritedWindow = inheritedRule ? activeWindowOf(inheritedRule) : null;
-					if (inheritedWindow) {
-						inheritedHint = sharedRule
-							? translate("editorInheritedShared", { start: inheritedWindow.start, end: inheritedWindow.end })
-							: translate("editorInheritedProvider", {
-								provider: editor.providerLabel,
-								start: inheritedWindow.start,
-								end: inheritedWindow.end,
-							});
+					if (inheritedRule) {
+						const inheritedWindows = windowsOfRule(inheritedRule);
+						if (inheritedWindows.length > 0) {
+							const label = windowsText(inheritedWindows);
+							inheritedHint = sharedRule
+								? translate("editorInheritedSharedWide", { windows: label })
+								: translate("editorInheritedProviderWide", { provider: editor.providerLabel, windows: label });
+						}
 					}
 				}
-				const inactiveHint = exactRule && !activeWindowOf(exactRule) ? translate("editorInactiveHint") : "";
-				const error = window.valid ? editorError : translate(window.error);
+				const inactiveHint = exactRule && windowsOfRule(exactRule).length === 0 ? translate("editorInactiveHint") : "";
+				const firstWindow = parsedWindows[0];
+				const error = !holidayState.valid
+					? translate("editorErrorHolidays")
+					: (firstWindow && firstWindow.valid ? editorError : (firstWindow ? translate(firstWindow.error) : ""));
 				body = h(ScheduleEditor, {
 					key: "editor",
 					t,
@@ -1520,17 +2015,24 @@ window.__ModuleLoader__.load({
 						model: editor.model,
 						modelLabel: editor.modelLabel,
 					},
-					start: editor.start,
-					end: editor.end,
-					window,
+					start: editor.windows[0] ? editor.windows[0].start : "",
+					end: editor.windows[0] ? editor.windows[0].end : "",
+					window: firstWindow || { valid: false, error: "editorErrorRequired", start: "", end: "" },
+					windows: editor.windows,
+					weekdays: editor.weekdays,
+					holidaysText: editor.holidaysText,
 					saving,
 					error,
 					inheritedHint,
 					inactiveHint,
 					hasExactRule,
 					disabled: controlsDisabled,
-					onStartChange: changeStart,
-					onEndChange: changeEnd,
+					onWindowChange: changeWindow,
+					onAddWindow: addWindow,
+					onRemoveWindow: removeWindow,
+					onWeekdayToggle: toggleWeekday,
+					onHolidaysChange: changeHolidays,
+					onApplyPreset: applyPreset,
 					onSave: saveEditor,
 					onRemove: removeRule,
 					onBack: closeEditor,
@@ -1939,6 +2441,14 @@ window.__ModuleLoader__.load({
 		module.exports.draftFrom = draftFrom;
 		module.exports.draftErrors = draftErrors;
 		module.exports.parseScheduleWindow = parseScheduleWindow;
+		module.exports.parseWindowListText = parseWindowListText;
+		module.exports.parseWeekdaysText = parseWeekdaysText;
+		module.exports.parseHolidaysText = parseHolidaysText;
+		module.exports.weekdayMaskLabel = weekdayMaskLabel;
+		module.exports.editorStateFrom = editorStateFrom;
+		module.exports.editorSchedulePayload = editorSchedulePayload;
+		module.exports.editorPresetPayload = editorPresetPayload;
+		module.exports.windowsOfRule = windowsOfRule;
 		module.exports.buildProviderTree = buildProviderTree;
 		module.exports.panelGeometry = panelGeometry;
 		module.exports.providerChoices = providerChoices;

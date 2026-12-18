@@ -1,12 +1,13 @@
 /**
  * Per-model peak hours for DeepSeek Harness.
  *
- * Rules name a provider and/or model and a UTC peak window. While a matching
- * model route is inside its peak window, the host half holds the model call at
- * the shared `llm/stream` waterfall and releases it when the window ends (or
- * when the plugin is disabled or the rule is changed). A second, boot-time
- * pass queues stored conversations that were left open during peak hours and
- * resumes them when off-peak begins.
+ * Rules name a provider and/or model, one or more UTC peak windows, and an
+ * optional weekday and holiday mask. While a matching model route is inside
+ * peak hours, the host half holds the model call at the shared `llm/stream`
+ * waterfall and releases it when the window ends (or when the plugin is
+ * disabled or the rule is changed). A second, boot-time pass queues stored
+ * conversations that were left open during peak hours and resumes them when
+ * off-peak begins.
  *
  * The sidebar dropdown, schedule editor, and Plugins-page row are provided by
  * `client/client.js`; the three API routes here carry status, toggle state,
@@ -18,6 +19,7 @@
 import z from '@deepseek-ai/schemastery'
 import { PeakGate, realTimers } from './lib/gate.js'
 import { buildStatus, makeRoutes } from './lib/routes.js'
+import { presetRule } from './lib/presets.js'
 import { ResumeManager } from './lib/resume.js'
 import { normalizeRules } from './lib/schedule.js'
 
@@ -34,6 +36,12 @@ const ruleSchema = z.object({
   peakEnd: z.string().description('Peak window end in UTC, HH:MM (24:00 is allowed).'),
   offPeakStart: z.string().description('Optional off-peak start; blank derives the exact complement.'),
   offPeakEnd: z.string().description('Optional off-peak end; blank derives the exact complement.'),
+  windows: z.array(z.object({
+    start: z.string(),
+    end: z.string(),
+  })).description('Peak windows as {start, end} UTC HH:MM pairs; replaces peakStart/peakEnd.'),
+  weekdays: z.array(z.number()).description('ISO weekday numbers 1=Monday..7=Sunday; blank means every day.'),
+  holidays: z.array(z.string()).description('UTC dates (YYYY-MM-DD) that are off-peak for the whole day.'),
 })
 
 /**
@@ -219,10 +227,34 @@ export function apply(ctx, config = {}, deps = {}) {
       if (action === 'remove') {
         next = rest
       } else {
-        const peakStart = typeof payload.peakStart === 'string' ? payload.peakStart.trim() : ''
-        const peakEnd = typeof payload.peakEnd === 'string' ? payload.peakEnd.trim() : ''
-        if (peakStart === '' && peakEnd === '') throw badRequest('peakStart and peakEnd are required')
-        const rule = { ...(provider === '' ? {} : { provider }), ...(model === '' ? {} : { model }), peakStart, peakEnd }
+        let rule
+        if (payload.preset !== undefined && payload.preset !== null) {
+          const presetId = typeof payload.preset === 'string' ? payload.preset.trim() : ''
+          rule = presetRule(presetId, { provider, model })
+          if (rule === undefined) throw badRequest(`unknown preset: ${String(payload.preset)}`)
+        } else if (payload.windows !== undefined && payload.windows !== null) {
+          rule = {
+            ...(provider === '' ? {} : { provider }),
+            ...(model === '' ? {} : { model }),
+            windows: payload.windows,
+            ...(payload.weekdays === undefined ? {} : { weekdays: payload.weekdays }),
+            ...(payload.holidays === undefined ? {} : { holidays: payload.holidays }),
+          }
+        } else {
+          const peakStart = typeof payload.peakStart === 'string' ? payload.peakStart.trim() : ''
+          const peakEnd = typeof payload.peakEnd === 'string' ? payload.peakEnd.trim() : ''
+          if (peakStart === '' && peakEnd === '') {
+            throw badRequest('peakStart and peakEnd, windows, or a preset are required')
+          }
+          rule = {
+            ...(provider === '' ? {} : { provider }),
+            ...(model === '' ? {} : { model }),
+            peakStart,
+            peakEnd,
+            ...(payload.weekdays === undefined ? {} : { weekdays: payload.weekdays }),
+            ...(payload.holidays === undefined ? {} : { holidays: payload.holidays }),
+          }
+        }
         next = [...rest, rule]
       }
 

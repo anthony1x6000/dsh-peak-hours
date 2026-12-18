@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { apply, Config, name, ROW_ID } from '../index.js'
+import { DEEPSEEK_PRESET } from '../lib/presets.js'
 import { createClock, flush, makeLogger, makeRequest, makeResponse } from './helpers.mjs'
 
 const at = (iso) => Date.parse(iso)
@@ -466,5 +467,120 @@ describe('host routes', () => {
     })), failed)
     assert.equal(failed.status, 500)
     assert.match(JSON.parse(failed.body).error, /persist schedule/)
+  })
+
+  it('validates the preset and extended rule fields in the config schema', () => {
+    const parsed = Config({ enabled: true, rules: [] })
+    assert.deepEqual(parsed.rules, [])
+    assert.deepEqual(Config({ enabled: true, rules: [{
+      provider: 'p',
+      windows: [{ start: '01:00', end: '04:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    }] }).rules[0].windows, [{ start: '01:00', end: '04:00' }])
+  })
+
+  it('stores multi-window, weekday, and holiday schedules through the schedule route', async (t) => {
+    const updates = []
+    const config = {
+      enabled: true,
+      rules: [{ provider: 'other', peakStart: '08:00', peakEnd: '09:00' }],
+    }
+    const settings = {
+      async update(ns, patch) {
+        updates.push([ns, patch])
+        Object.assign(config, patch)
+      },
+    }
+    const host = makeCtx({ settings })
+    apply(host.ctx, config, { now: () => at('2026-01-05T02:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+    const response = makeResponse()
+    await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'set',
+      provider: 'p',
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    })), response)
+    assert.equal(response.status, 200)
+    const body = JSON.parse(response.body)
+    assert.deepEqual(body.rules.map((item) => item.provider), ['other', 'p'])
+    const stored = updates[0][1].rules.find((item) => item.provider === 'p')
+    assert.deepEqual(stored, {
+      provider: 'p',
+      windows: [{ start: '01:00', end: '04:00' }, { start: '06:00', end: '10:00' }],
+      weekdays: [1, 2, 3, 4, 5],
+      holidays: ['2026-01-01'],
+    })
+    assert.ok(body.nextChange)
+  })
+
+  it('applies the DeepSeek preset to the selected target and supports removing it', async (t) => {
+    const updates = []
+    const config = { enabled: true, rules: [] }
+    const settings = {
+      async update(ns, patch) {
+        updates.push([ns, patch])
+        Object.assign(config, patch)
+      },
+    }
+    const host = makeCtx({ settings })
+    apply(host.ctx, config, { now: () => at('2026-01-05T02:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+    const presetResponse = makeResponse()
+    await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'set',
+      provider: 'opencode-go',
+      model: 'deepseek-v4.1-flash',
+      preset: 'deepseek',
+    })), presetResponse)
+    assert.equal(presetResponse.status, 200)
+    const body = JSON.parse(presetResponse.body)
+    assert.equal(body.rules.length, 1)
+    assert.deepEqual(body.rules[0].windows, DEEPSEEK_PRESET.windows)
+    assert.deepEqual(body.rules[0].weekdays, DEEPSEEK_PRESET.weekdays)
+    assert.deepEqual(body.rules[0].holidays, DEEPSEEK_PRESET.holidays)
+    assert.deepEqual(updates[0][1].rules[0].windows, DEEPSEEK_PRESET.windows)
+    assert.deepEqual(updates[0][1].rules[0].weekdays, DEEPSEEK_PRESET.weekdays)
+    assert.deepEqual(updates[0][1].rules[0].holidays, DEEPSEEK_PRESET.holidays)
+    assert.equal(updates[0][1].rules[0].peakStart, undefined)
+
+    const removeResponse = makeResponse()
+    await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'remove',
+      provider: 'opencode-go',
+      model: 'deepseek-v4.1-flash',
+    })), removeResponse)
+    assert.equal(removeResponse.status, 200)
+    assert.deepEqual(JSON.parse(removeResponse.body).rules, [])
+  })
+
+  it('rejects unknown presets, bad masks, and malformed windows with 400 without persisting', async (t) => {
+    const updates = []
+    const config = { enabled: true, rules: [] }
+    const host = makeCtx({
+      settings: {
+        async update(ns, patch) {
+          updates.push([ns, patch])
+          Object.assign(config, patch)
+        },
+      },
+    })
+    apply(host.ctx, config, { now: () => at('2026-01-05T02:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+    for (const [payload, pattern] of [
+      [{ action: 'set', provider: 'p', preset: 'nope' }, /preset/],
+      [{ action: 'set', provider: 'p', windows: [{ start: '01:00', end: '01:00' }] }, /must differ/],
+      [{ action: 'set', provider: 'p', windows: [{ start: '01:00', end: '04:00' }], weekdays: [0] }, /weekdays/],
+      [{ action: 'set', provider: 'p', windows: [{ start: '01:00', end: '04:00' }], holidays: ['2026-02-30'] }, /holidays/],
+      [{ action: 'set', provider: 'p' }, /required/],
+    ]) {
+      const response = makeResponse()
+      await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify(payload)), response)
+      assert.equal(response.status, 400, JSON.stringify(payload))
+      assert.match(JSON.parse(response.body).error, pattern)
+    }
+    assert.equal(updates.length, 0)
   })
 })
