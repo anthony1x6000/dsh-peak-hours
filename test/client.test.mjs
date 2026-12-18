@@ -5,6 +5,7 @@ const react = {
   createElement: (type, props, ...children) => ({ type, props, children }),
   useState: (initial) => [initial, () => {}],
   useEffect: () => {},
+  useRef: (value) => ({ current: value }),
   Fragment: 'fragment',
 }
 
@@ -29,6 +30,23 @@ function textOf(node) {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')
   return textOf(node.children)
+}
+
+function findAll(node, predicate, found = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return found
+  if (Array.isArray(node)) {
+    for (const child of node) findAll(child, predicate, found)
+    return found
+  }
+  if (predicate(node)) found.push(node)
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) findAll(child, predicate, found)
+  }
+  return found
+}
+
+function findOne(node, predicate) {
+  return findAll(node, predicate)[0]
 }
 
 function makeCatalog(groups) {
@@ -102,6 +120,7 @@ describe('client module', () => {
     assert.equal(button.type, client.PeakHoursButton)
     assert.equal(typeof button.props.store.snapshot, 'function')
     assert.equal(typeof button.props.store.toggle, 'function')
+    assert.equal(button.props.remote, ctx.remote)
 
     cleanup.forEach((fn) => fn())
     assert.deepEqual(events, ['settings/document-updated', 'off'])
@@ -439,6 +458,189 @@ describe('status store', () => {
     assert.equal(events, 0)
     await store.toggle()
     assert.equal(resolves, 1)
+    const disposed = await store.saveSchedule({ action: 'set', provider: 'p', peakStart: '09:00', peakEnd: '17:00' })
+    assert.equal(disposed.ok, false)
+    assert.equal(resolves, 1)
+  })
+
+  it('keeps rules from each status payload and retains previous rules when omitted', async () => {
+    let current = {
+      ok: true,
+      enabled: true,
+      held: 0,
+      pendingResumes: 0,
+      utcTime: '10:00',
+      nextChange: null,
+      rules: [{ provider: 'claude', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' }],
+    }
+    const store = client.createStatusStore({
+      async fetch() {
+        return fakeResponse({ ...current })
+      },
+    })
+    assert.deepEqual(store.snapshot().rules, [])
+    await store.refresh()
+    assert.deepEqual(store.snapshot().rules.map((rule) => rule.provider), ['claude'])
+    current = { ok: true, enabled: true, held: 0, pendingResumes: 0, utcTime: '10:05', nextChange: null }
+    await store.refresh()
+    assert.deepEqual(store.snapshot().rules.map((rule) => rule.provider), ['claude'])
+  })
+
+  it('posts a schedule change and applies the returned status and rules', async () => {
+    const calls = []
+    let current = { ok: true, enabled: true, held: 0, pendingResumes: 0, utcTime: '10:00', nextChange: null, rules: [] }
+    const store = client.createStatusStore({
+      async fetch(url, init) {
+        calls.push([url, init])
+        if (url === client.STATUS_URL) return fakeResponse({ ...current })
+        if (url === client.SCHEDULE_URL) {
+          const payload = JSON.parse(init.body)
+          current = {
+            ...current,
+            rules: [{
+              provider: payload.provider || null,
+              model: payload.model || null,
+              active: true,
+              peakStart: payload.peakStart,
+              peakEnd: payload.peakEnd,
+              offPeakStart: '17:00',
+              offPeakEnd: '09:00',
+            }],
+          }
+          return fakeResponse({ ok: true, ...current })
+        }
+        throw new Error('unexpected URL ' + url)
+      },
+    })
+    await store.refresh()
+    const payload = { action: 'set', provider: 'claude', model: '', peakStart: '09:00', peakEnd: '17:00' }
+    const result = await store.saveSchedule(payload)
+    assert.deepEqual(result, { ok: true, error: '' })
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1][0], client.SCHEDULE_URL)
+    assert.equal(calls[1][1].method, 'POST')
+    assert.equal(calls[1][1].headers['content-type'], 'application/json')
+    assert.deepEqual(JSON.parse(calls[1][1].body), payload)
+    assert.equal(store.snapshot().busy, false)
+    assert.equal(store.snapshot().error, '')
+    assert.equal(store.snapshot().rules.length, 1)
+    assert.equal(store.snapshot().rules[0].provider, 'claude')
+    assert.equal(store.snapshot().rules[0].peakStart, '09:00')
+  })
+
+  it('reports schedule failures without a global error and reconciles status silently', async () => {
+    let statusCalls = 0
+    const store = client.createStatusStore({
+      async fetch(url) {
+        if (url === client.STATUS_URL) {
+          statusCalls += 1
+          return fakeResponse({
+            ok: true,
+            enabled: true,
+            utcTime: '10:00',
+            rules: [{ provider: 'claude', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' }],
+          })
+        }
+        return fakeResponse({ ok: false, error: 'invalid window' }, false, 400)
+      },
+    })
+    await store.refresh()
+    const result = await store.saveSchedule({
+      action: 'set',
+      provider: 'claude',
+      model: '',
+      peakStart: '09:00',
+      peakEnd: '09:00',
+    })
+    assert.deepEqual(result, { ok: false, error: 'invalid window' })
+    assert.equal(statusCalls, 2)
+    assert.equal(store.snapshot().busy, false)
+    assert.equal(store.snapshot().status, 'ready')
+    assert.equal(store.snapshot().error, '')
+    assert.equal(store.snapshot().rules[0].provider, 'claude')
+  })
+
+  it('keeps the failure result when schedule reconciliation also fails', async () => {
+    let statusCalls = 0
+    const store = client.createStatusStore({
+      async fetch(url) {
+        if (url === client.STATUS_URL) {
+          statusCalls += 1
+          if (statusCalls === 1) {
+            return fakeResponse({ ok: true, enabled: true, rules: [{ provider: 'claude', active: true, peakStart: '09:00', peakEnd: '17:00' }] })
+          }
+          return fakeResponse({ ok: false, error: 'offline' }, false, 500)
+        }
+        return fakeResponse({ ok: false, error: 'save failed' }, false, 500)
+      },
+    })
+    await store.refresh()
+    const result = await store.saveSchedule({ action: 'remove', provider: 'claude', model: '' })
+    assert.deepEqual(result, { ok: false, error: 'save failed' })
+    assert.equal(statusCalls, 2)
+    assert.equal(store.snapshot().busy, false)
+    assert.equal(store.snapshot().status, 'ready')
+    assert.equal(store.snapshot().error, '')
+    assert.equal(store.snapshot().rules[0].provider, 'claude')
+  })
+
+  it('ignores a concurrent schedule change while one is in flight', async () => {
+    let scheduleCalls = 0
+    let resolveSchedule
+    const store = client.createStatusStore({
+      fetch(url) {
+        if (url === client.STATUS_URL) {
+          return Promise.resolve(fakeResponse({ ok: true, enabled: true, rules: [] }))
+        }
+        scheduleCalls += 1
+        return new Promise((resolve) => {
+          resolveSchedule = () => resolve(fakeResponse({
+            ok: true,
+            enabled: true,
+            rules: [{ provider: 'claude', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' }],
+          }))
+        })
+      },
+    })
+    await store.refresh()
+    const first = store.saveSchedule({ action: 'set', provider: 'claude', peakStart: '09:00', peakEnd: '17:00' })
+    assert.equal(store.snapshot().busy, true)
+    const second = await store.saveSchedule({ action: 'set', provider: 'claude', peakStart: '10:00', peakEnd: '11:00' })
+    assert.equal(second.ok, false)
+    assert.match(second.error, /progress/)
+    assert.equal(scheduleCalls, 1)
+    resolveSchedule()
+    assert.deepEqual(await first, { ok: true, error: '' })
+    assert.equal(store.snapshot().busy, false)
+    assert.equal(store.snapshot().rules[0].peakStart, '09:00')
+  })
+
+  it('ignores a stale status read that resolves after a schedule save', async () => {
+    let resolveRead
+    let statusCalls = 0
+    const store = client.createStatusStore({
+      fetch(url) {
+        if (url === client.STATUS_URL) {
+          statusCalls += 1
+          return new Promise((resolve) => {
+            resolveRead = () => resolve(fakeResponse({ ok: true, enabled: true, rules: [] }))
+          })
+        }
+        return Promise.resolve(fakeResponse({
+          ok: true,
+          enabled: true,
+          rules: [{ provider: 'claude', model: null, active: true, peakStart: '22:00', peakEnd: '06:00' }],
+        }))
+      },
+    })
+    const pendingRead = store.refresh()
+    const result = await store.saveSchedule({ action: 'set', provider: 'claude', peakStart: '22:00', peakEnd: '06:00' })
+    assert.deepEqual(result, { ok: true, error: '' })
+    resolveRead()
+    await pendingRead
+    assert.equal(statusCalls, 1)
+    assert.equal(store.snapshot().rules[0].peakStart, '22:00')
+    assert.equal(store.snapshot().error, '')
   })
 })
 
@@ -452,6 +654,7 @@ describe('sidebar button render', () => {
         pendingResumes: 0,
         utcTime: '10:00',
         nextChange: null,
+        rules: [],
         error: '',
         errorKind: null,
         busy: false,
@@ -460,31 +663,45 @@ describe('sidebar button render', () => {
       subscribe: () => () => {},
       refresh: async () => {},
       toggle: async () => {},
+      saveSchedule: async () => ({ ok: true, error: '' }),
     }
   }
 
-  it('renders a wide labelled button with aria-pressed reflecting the state', () => {
+  it('renders a wide closed dropdown trigger in a fragment with styles and a chevron', () => {
     const on = client.PeakHoursButton({ t: (key) => key, wide: true, store: storeWith(true) })
-    assert.equal(on.type, 'button')
-    assert.equal(on.props['aria-pressed'], true)
-    assert.equal(on.props.disabled, false)
-    assert.match(textOf(on), /buttonLabel/)
-    assert.match(textOf(on), /buttonOn/)
-    assert.equal(on.children[1].children[0].children[0], 'buttonLabel')
-    assert.equal(on.children[1].children[1].children[0], 'buttonOn')
+    assert.equal(on.type, 'fragment')
+    assert.equal(on.children[0].type, 'style')
+    const trigger = on.children[1]
+    assert.equal(trigger.type, 'button')
+    assert.equal(trigger.props.disabled, false)
+    assert.equal(trigger.props['aria-haspopup'], 'dialog')
+    assert.equal(trigger.props['aria-expanded'], false)
+    assert.equal(trigger.props['aria-controls'], 'peak-hours-panel')
+    assert.equal(trigger.props['aria-pressed'], undefined)
+    assert.match(textOf(trigger), /buttonLabel/)
+    assert.match(textOf(trigger), /buttonOn/)
+    assert.equal(trigger.children[1].children[0].children[0], 'buttonLabel')
+    assert.equal(trigger.children[1].children[1].children[0], 'buttonOn')
+    const chevron = trigger.children[1].children[2]
+    assert.equal(chevron.type, 'span')
+    assert.match(chevron.props.style.transform, /none/)
+    assert.equal(on.children[2], null)
 
     const off = client.PeakHoursButton({ t: (key) => key, wide: false, store: storeWith(false) })
-    assert.equal(off.props['aria-pressed'], false)
-    assert.equal(off.props['aria-label'], 'buttonAria: buttonOff')
-    assert.match(off.props.title, /buttonHintOff/)
-    assert.equal(off.children[1], null)
+    const offTrigger = off.children[1]
+    assert.equal(offTrigger.props['aria-haspopup'], 'dialog')
+    assert.equal(offTrigger.props['aria-expanded'], false)
+    assert.equal(offTrigger.props['aria-label'], 'buttonAria: buttonOff')
+    assert.match(offTrigger.props.title, /buttonHintOff/)
+    assert.equal(offTrigger.children[1], null)
   })
 
   it('shows a loading label and disables with no store', () => {
     const button = client.PeakHoursButton({ t: (key) => key, wide: true, store: undefined })
-    assert.equal(button.props.disabled, true)
-    assert.equal(button.props['aria-pressed'], undefined)
-    assert.match(textOf(button), /buttonLoading/)
+    const trigger = button.children[1]
+    assert.equal(trigger.props.disabled, true)
+    assert.equal(trigger.props['aria-pressed'], undefined)
+    assert.match(textOf(trigger), /buttonLoading/)
   })
 
   it('shows visible retry and error feedback when the status cannot be read', () => {
@@ -494,14 +711,15 @@ describe('sidebar button render', () => {
     store.refresh = async () => { refreshes += 1 }
     store.toggle = async () => { toggles += 1 }
     const button = client.PeakHoursButton({ t: (key) => key, wide: true, store })
-    assert.equal(button.props.disabled, false)
-    assert.equal(button.props['aria-pressed'], undefined)
-    assert.match(textOf(button), /buttonRetry/)
-    assert.match(button.props.title, /buttonError/)
-    assert.match(button.props.title, /offline/)
-    assert.match(button.props.title, /offline\. buttonConfigureHint/)
-    assert.match(button.props.title, /buttonConfigureHint/)
-    button.props.onClick()
+    const trigger = button.children[1]
+    assert.equal(trigger.props.disabled, false)
+    assert.equal(trigger.props['aria-pressed'], undefined)
+    assert.match(textOf(trigger), /buttonRetry/)
+    assert.match(trigger.props.title, /buttonError/)
+    assert.match(trigger.props.title, /offline/)
+    assert.match(trigger.props.title, /offline\. buttonConfigureHint/)
+    assert.match(trigger.props.title, /buttonConfigureHint/)
+    trigger.props.onClick()
     assert.equal(refreshes, 1)
     assert.equal(toggles, 0)
   })
@@ -513,12 +731,13 @@ describe('sidebar button render', () => {
     store.refresh = async () => { refreshes += 1 }
     store.toggle = async () => { toggles += 1 }
     const button = client.PeakHoursButton({ t: (key) => key, wide: true, store })
-    assert.equal(button.props['aria-pressed'], true)
-    assert.match(textOf(button), /buttonRetry/)
-    assert.match(button.props.title, /buttonToggleError/)
-    assert.match(button.props.title, /denied/)
-    assert.match(button.props.title, /denied\. buttonConfigureHint/)
-    button.props.onClick()
+    const trigger = button.children[1]
+    assert.equal(trigger.props['aria-pressed'], undefined)
+    assert.match(textOf(trigger), /buttonRetry/)
+    assert.match(trigger.props.title, /buttonToggleError/)
+    assert.match(trigger.props.title, /denied/)
+    assert.match(trigger.props.title, /denied\. buttonConfigureHint/)
+    trigger.props.onClick()
     assert.equal(refreshes, 1)
     assert.equal(toggles, 0)
   })
@@ -529,21 +748,611 @@ describe('sidebar button render', () => {
       wide: true,
       store: storeWith(true, { busy: true }),
     })
-    assert.equal(button.props.disabled, true)
-    assert.equal(button.props['aria-busy'], true)
-    assert.match(textOf(button), /buttonSaving/)
+    const trigger = button.children[1]
+    assert.equal(trigger.props.disabled, true)
+    assert.equal(trigger.props['aria-busy'], true)
+    assert.match(textOf(trigger), /buttonSaving/)
   })
 
-  it('toggles a ready status and includes the next change and setup hint in its title', () => {
+  it('opens the settings panel on click and includes the next change and setup hint in its title', () => {
     const store = storeWith(true, { nextChange: '2026-12-17T23:05:00.000Z' })
+    let refreshes = 0
     let toggles = 0
+    store.refresh = async () => { refreshes += 1 }
     store.toggle = async () => { toggles += 1 }
     const t = (key, params) => (params && params.time ? key + ' ' + params.time : key)
     const button = client.PeakHoursButton({ t, wide: true, store })
-    assert.match(button.props.title, /23:05/)
-    assert.match(button.props.title, /buttonConfigureHint/)
-    button.props.onClick()
-    assert.equal(toggles, 1)
+    const trigger = button.children[1]
+    assert.match(trigger.props.title, /23:05/)
+    assert.match(trigger.props.title, /buttonConfigureHint/)
+    trigger.props.onClick()
+    assert.equal(refreshes, 1)
+    assert.equal(toggles, 0)
+  })
+})
+
+function keyT(key, params) {
+  if (!params) return key
+  const values = Object.values(params).filter((value) => value !== '' && value !== null && value !== undefined)
+  return values.length ? key + ' ' + values.join(' ') : key
+}
+
+describe('schedule window parsing', () => {
+  it('accepts same-day, overnight, full-day, and odd-hour text and normalizes it', () => {
+    const day = client.parseScheduleWindow('09:00', '17:00')
+    assert.equal(day.valid, true)
+    assert.equal(day.error, '')
+    assert.equal(day.startText, '09:00')
+    assert.equal(day.endText, '17:00')
+    assert.equal(day.startMinutes, 540)
+    assert.equal(day.endMinutes, 1020)
+    assert.equal(day.overnight, false)
+
+    const overnight = client.parseScheduleWindow('22:00', '06:00')
+    assert.equal(overnight.valid, true)
+    assert.equal(overnight.overnight, true)
+    assert.equal(overnight.startText, '22:00')
+    assert.equal(overnight.endText, '06:00')
+
+    const full = client.parseScheduleWindow('00:00', '24:00')
+    assert.equal(full.valid, true)
+    assert.equal(full.endText, '24:00')
+    assert.equal(full.endMinutes, 1440)
+    assert.equal(full.overnight, false)
+
+    const odd = client.parseScheduleWindow(' 9:05 ', '17:07')
+    assert.equal(odd.valid, true)
+    assert.equal(odd.startText, '09:05')
+    assert.equal(odd.endText, '17:07')
+    assert.equal(odd.startMinutes, 545)
+    assert.equal(odd.endMinutes, 1027)
+  })
+
+  it('reports required, malformed, range, and equal-bound errors', () => {
+    assert.equal(client.parseScheduleWindow('', '17:00').error, 'editorErrorRequired')
+    assert.equal(client.parseScheduleWindow('09:00', '').error, 'editorErrorRequired')
+    assert.equal(client.parseScheduleWindow('24:00', '17:00').error, 'editorErrorStart')
+    assert.equal(client.parseScheduleWindow('25:00', '17:00').error, 'editorErrorStart')
+    assert.equal(client.parseScheduleWindow('9:60', '17:00').error, 'editorErrorStart')
+    assert.equal(client.parseScheduleWindow('09:00', '25:00').error, 'editorErrorEnd')
+    assert.equal(client.parseScheduleWindow('09:00', '9:60').error, 'editorErrorEnd')
+    assert.equal(client.parseScheduleWindow('09:00', '09:00').error, 'editorErrorSame')
+    assert.equal(client.parseScheduleWindow('9:00', '9:00').error, 'editorErrorSame')
+    for (const invalid of [
+      client.parseScheduleWindow('', '17:00'),
+      client.parseScheduleWindow('24:00', '17:00'),
+      client.parseScheduleWindow('09:00', '25:00'),
+      client.parseScheduleWindow('09:00', '09:00'),
+    ]) {
+      assert.equal(invalid.valid, false)
+    }
+  })
+})
+
+describe('provider tree', () => {
+  const groups = [
+    { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'a', name: 'Model A' }, { id: 'b' }] },
+    { id: 'other', name: '', models: [{ id: 'b', name: 'Model B' }, { id: 'c', name: 'Model C' }] },
+  ]
+  const rules = [
+    { provider: 'deepseek', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' },
+    { provider: 'deepseek', model: 'a', active: true, peakStart: '22:00', peakEnd: '06:00' },
+    { provider: 'other', model: 'c', active: false, peakStart: null, peakEnd: null },
+    { provider: null, model: 'b', active: true, peakStart: '01:00', peakEnd: '02:00' },
+    { provider: 'gone', model: null, active: true, peakStart: '03:00', peakEnd: '04:00' },
+    { provider: 'stale', model: 'old', active: false, peakStart: null, peakEnd: null },
+  ]
+
+  it('orders catalog providers first, keeps rule-only providers/models, and resolves precedence', () => {
+    const tree = client.buildProviderTree(groups, rules)
+    assert.deepEqual(tree.providers.map((provider) => provider.id), ['deepseek', 'other', 'gone', 'stale'])
+    assert.deepEqual(tree.providers.map((provider) => provider.label), ['DeepSeek', 'other', 'gone', 'stale'])
+    assert.deepEqual(tree.providers.map((provider) => provider.models.map((model) => model.id)), [
+      ['a', 'b'],
+      ['b', 'c'],
+      [],
+      ['old'],
+    ])
+    assert.deepEqual(tree.shared.map((item) => item.model), ['b'])
+    assert.equal(tree.shared[0].label, 'Model B')
+    assert.equal(tree.shared[0].rule.peakStart, '01:00')
+
+    const deepseek = tree.providers[0]
+    assert.equal(deepseek.rule.peakStart, '09:00')
+    const modelA = deepseek.models[0]
+    assert.equal(modelA.label, 'Model A')
+    assert.equal(modelA.rule.peakStart, '22:00')
+    assert.equal(modelA.inheritedRule, deepseek.rule)
+    assert.equal(modelA.inheritedSource, 'provider')
+    assert.equal(modelA.effectiveRule, modelA.rule)
+    assert.equal(modelA.effectiveSource, 'model')
+
+    const modelB = deepseek.models[1]
+    assert.equal(modelB.label, 'Model B')
+    assert.equal(modelB.rule, null)
+    assert.equal(modelB.sharedRule.peakStart, '01:00')
+    assert.equal(modelB.providerRule, deepseek.rule)
+    assert.equal(modelB.inheritedRule, modelB.sharedRule)
+    assert.equal(modelB.inheritedSource, 'shared')
+    assert.equal(modelB.effectiveRule, modelB.sharedRule)
+    assert.equal(modelB.effectiveSource, 'shared')
+
+    const other = tree.providers[1]
+    assert.equal(other.rule, null)
+    assert.equal(other.models[0].sharedRule.peakStart, '01:00')
+    assert.equal(other.models[0].effectiveSource, 'shared')
+    const modelC = other.models[1]
+    assert.equal(modelC.rule.active, false)
+    assert.equal(modelC.sharedRule, null)
+    assert.equal(modelC.providerRule, null)
+    assert.equal(modelC.effectiveSource, 'model')
+
+    const gone = tree.providers[2]
+    assert.equal(gone.rule.peakStart, '03:00')
+    assert.equal(tree.providers[3].rule, null)
+    const old = tree.providers[3].models[0]
+    assert.equal(old.label, 'old')
+    assert.equal(old.effectiveRule.active, false)
+    assert.equal(old.effectiveSource, 'model')
+  })
+
+  it('deduplicates catalog entries and skips malformed rules', () => {
+    const tree = client.buildProviderTree(
+      [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }, { id: 'm', name: 'Other' }] }],
+      [
+        { provider: 'p', model: 'm', active: true, peakStart: '09:00', peakEnd: '10:00' },
+        { provider: '', model: '', active: true, peakStart: '09:00', peakEnd: '10:00' },
+        null,
+      ],
+    )
+    assert.equal(tree.providers.length, 1)
+    assert.equal(tree.providers[0].models.length, 1)
+    assert.equal(tree.providers[0].models[0].label, 'M')
+    assert.deepEqual(tree.shared, [])
+    assert.deepEqual(client.buildProviderTree(undefined, undefined), { providers: [], shared: [] })
+  })
+})
+
+describe('schedule list render', () => {
+  const groups = [
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      models: [{ id: 'a', name: 'Model A' }, { id: 'b', name: 'Model B' }, { id: 'd', name: 'Model D' }],
+    },
+    { id: 'other', name: 'Other', models: [{ id: 'b', name: 'Model B' }, { id: 'c', name: 'Model C' }] },
+  ]
+  const rules = [
+    { provider: 'deepseek', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' },
+    { provider: 'deepseek', model: 'a', active: true, peakStart: '22:00', peakEnd: '06:00' },
+    { provider: 'other', model: 'c', active: false, peakStart: null, peakEnd: null },
+    { provider: null, model: 'b', active: true, peakStart: '01:00', peakEnd: '02:00' },
+    { provider: 'gone', model: null, active: true, peakStart: '03:00', peakEnd: '04:00' },
+    { provider: 'stale', model: null, active: false, peakStart: null, peakEnd: null },
+    { provider: 'stale', model: 'old', active: false, peakStart: null, peakEnd: null },
+  ]
+
+  function setup(overrides = {}) {
+    const selected = []
+    const toggled = []
+    let retried = 0
+    const tree = overrides.tree ?? client.buildProviderTree(groups, rules)
+    const node = client.ScheduleList({
+      t: keyT,
+      tree,
+      catalog: overrides.catalog ?? { status: 'ready', groups },
+      expanded: overrides.expanded ?? { deepseek: true },
+      onToggleExpand: (id) => toggled.push(id),
+      onSelect: (selection) => selected.push(selection),
+      onRetryCatalog: () => { retried += 1 },
+      disabled: overrides.disabled ?? false,
+    })
+    return { node, selected, toggled, retried: () => retried }
+  }
+
+  it('lists providers and expanded models with exact, inherited, shared, and off indicators', () => {
+    const { node } = setup()
+    const text = textOf(node)
+    assert.match(text, /panelHint/)
+    assert.match(text, /providersHeading/)
+    assert.match(text, /DeepSeek/)
+    assert.match(text, /Model A/)
+    assert.match(text, /Model B/)
+    assert.match(text, /22:00–06:00 UTC/)
+    assert.match(text, /09:00–17:00 UTC · scheduleInherited/)
+    assert.match(text, /01:00–02:00 UTC · scheduleShared/)
+    assert.match(text, /scheduleOff/)
+    assert.match(text, /scheduleSet/)
+    assert.match(text, /sharedHeading/)
+    assert.doesNotMatch(text, /Model C/)
+    assert.doesNotMatch(text, /other models/)
+  })
+
+  it('reports provider, model, and shared chip selections plus expansion toggles', () => {
+    const { node, selected, toggled } = setup()
+    const scheduleButtons = findAll(node, (entry) => entry.type === 'button' && entry.props && entry.props['data-ph-schedule'])
+    const providerChip = scheduleButtons.find((button) =>
+      button.props['data-ph-schedule'] === 'provider' && textOf(button) === '09:00–17:00 UTC')
+    assert.ok(providerChip)
+    providerChip.props.onClick()
+    assert.equal(selected.length, 1)
+    assert.equal(selected[0].kind, 'provider')
+    assert.equal(selected[0].provider, 'deepseek')
+    assert.equal(selected[0].model, '')
+    assert.equal(selected[0].exactRule.peakStart, '09:00')
+
+    const modelChip = scheduleButtons.find((button) =>
+      button.props['data-ph-schedule'] === 'model' && /scheduleShared/.test(textOf(button)))
+    assert.ok(modelChip)
+    modelChip.props.onClick()
+    assert.equal(selected.length, 2)
+    assert.equal(selected[1].kind, 'model')
+    assert.equal(selected[1].provider, 'deepseek')
+    assert.equal(selected[1].model, 'b')
+    assert.equal(selected[1].exactRule, null)
+
+    const sharedChip = scheduleButtons.find((button) => button.props['data-ph-schedule'] === 'shared')
+    assert.ok(sharedChip)
+    sharedChip.props.onClick()
+    assert.equal(selected.length, 3)
+    assert.equal(selected[2].kind, 'shared')
+    assert.equal(selected[2].provider, '')
+    assert.equal(selected[2].model, 'b')
+    assert.equal(selected[2].exactRule.peakStart, '01:00')
+
+    const caret = findAll(node, (entry) => entry.type === 'button' && entry.props && entry.props['aria-expanded'] === true)[0]
+    assert.ok(caret)
+    caret.props.onClick()
+    assert.deepEqual(toggled, ['deepseek'])
+  })
+
+  it('disables expansion and chip actions while controls are locked', () => {
+    const { node, selected, toggled } = setup({ disabled: true })
+    const scheduleChip = findAll(node, (entry) => entry.type === 'button' && entry.props && entry.props['data-ph-schedule'])[0]
+    const caret = findAll(node, (entry) => entry.type === 'button' && entry.props && entry.props['aria-expanded'] === true)[0]
+    assert.ok(scheduleChip)
+    assert.equal(scheduleChip.props.disabled, true)
+    assert.equal(caret.props.disabled, true)
+    scheduleChip.props.onClick()
+    caret.props.onClick()
+    assert.equal(selected.length, 0)
+    assert.equal(toggled.length, 0)
+  })
+
+  it('handles catalog loading, failure with retry, and empty catalog states while keeping saved rules', () => {
+    const loading = setup({ catalog: { status: 'loading' }, expanded: {} })
+    const loadingText = textOf(loading.node)
+    assert.match(loadingText, /providersLoading/)
+    assert.match(loadingText, /gone/)
+    assert.equal(findAll(loading.node, (entry) => entry.type === 'button' && textOf(entry) === 'retry').length, 0)
+
+    const failed = setup({ catalog: { status: 'error', error: 'offline' }, expanded: {} })
+    const failedText = textOf(failed.node)
+    assert.match(failedText, /catalogFailed/)
+    assert.match(failedText, /offline\./)
+    assert.match(failedText, /gone/)
+    const retryButton = findAll(failed.node, (entry) => entry.type === 'button' && textOf(entry) === 'retry')[0]
+    assert.ok(retryButton)
+    retryButton.props.onClick()
+    assert.equal(failed.retried(), 1)
+
+    const empty = setup({ tree: client.buildProviderTree([], []), expanded: {} })
+    assert.match(textOf(empty.node), /providersEmpty/)
+    assert.doesNotMatch(textOf(empty.node), /providersHeading/)
+  })
+})
+
+describe('schedule editor render', () => {
+  function editorProps(overrides = {}) {
+    const start = overrides.start ?? '09:00'
+    const end = overrides.end ?? '17:00'
+    return {
+      t: keyT,
+      target: { kind: 'model', provider: 'claude', providerLabel: 'Claude', model: 'opus', modelLabel: 'Opus' },
+      start,
+      end,
+      window: client.parseScheduleWindow(start, end),
+      saving: false,
+      error: '',
+      inheritedHint: '',
+      inactiveHint: '',
+      hasExactRule: true,
+      disabled: false,
+      onStartChange: () => {},
+      onEndChange: () => {},
+      onSave: () => {},
+      onRemove: () => {},
+      onBack: () => {},
+      ...overrides,
+    }
+  }
+
+  it('renders target context, focused time inputs, preview, and wired save/remove/back actions', () => {
+    const calls = { start: [], end: [], save: 0, remove: 0, back: 0 }
+    const node = client.ScheduleEditor(editorProps({
+      inheritedHint: 'Inherited from Claude: 09:00–17:00 UTC.',
+      onStartChange: (value) => calls.start.push(value),
+      onEndChange: (value) => calls.end.push(value),
+      onSave: () => { calls.save += 1 },
+      onRemove: () => { calls.remove += 1 },
+      onBack: () => { calls.back += 1 },
+    }))
+    const text = textOf(node)
+    assert.match(text, /editorTargetModel Opus/)
+    assert.match(text, /editorModelSubtitle Opus Claude/)
+    assert.match(text, /editorBack/)
+    assert.match(text, /peakStart/)
+    assert.match(text, /peakEnd/)
+    assert.match(text, /editorHint/)
+    assert.match(text, /editorPreview 09:00 17:00/)
+    assert.match(text, /Inherited from Claude: 09:00–17:00 UTC\./)
+    assert.match(text, /editorSave/)
+    assert.match(text, /editorRemove/)
+    assert.match(text, /editorRemoveHint/)
+
+    const inputs = findAll(node, (entry) => entry.type === 'input')
+    assert.equal(inputs.length, 2)
+    assert.equal(inputs[0].props.value, '09:00')
+    assert.equal(inputs[0].props['aria-label'], 'peakStart')
+    assert.equal(inputs[0].props.placeholder, 'HH:MM')
+    assert.equal(inputs[0].props.maxLength, 5)
+    assert.equal(inputs[0].props.spellCheck, false)
+    assert.equal(inputs[0].props.autoComplete, 'off')
+    assert.equal(inputs[0].props.autoFocus, true)
+    assert.equal(inputs[1].props.value, '17:00')
+    assert.equal(inputs[1].props['aria-label'], 'peakEnd')
+    assert.equal(inputs[1].props.autoFocus, false)
+    inputs[0].props.onChange({ target: { value: '22:00' } })
+    inputs[1].props.onChange({ target: { value: '06:00' } })
+    assert.deepEqual(calls.start, ['22:00'])
+    assert.deepEqual(calls.end, ['06:00'])
+
+    const saveButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorSave')
+    assert.equal(saveButton.props.disabled, false)
+    saveButton.props.onClick()
+    assert.equal(calls.save, 1)
+    const removeButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorRemove')
+    removeButton.props.onClick()
+    assert.equal(calls.remove, 1)
+    const backButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorBack')
+    backButton.props.onClick()
+    assert.equal(calls.back, 1)
+  })
+
+  it('describes provider and shared targets and hides remove when no exact rule exists', () => {
+    const providerNode = client.ScheduleEditor(editorProps({
+      target: { kind: 'provider', provider: 'claude', providerLabel: 'Claude', model: '', modelLabel: '' },
+      hasExactRule: false,
+    }))
+    const providerText = textOf(providerNode)
+    assert.match(providerText, /editorTargetProvider/)
+    assert.match(providerText, /editorProviderSubtitle Claude/)
+    assert.equal(findOne(providerNode, (entry) => entry.type === 'button' && textOf(entry) === 'editorRemove'), undefined)
+    assert.doesNotMatch(providerText, /editorRemoveHint/)
+
+    const sharedNode = client.ScheduleEditor(editorProps({
+      target: { kind: 'shared', provider: '', providerLabel: '', model: 'b', modelLabel: 'Model B' },
+      hasExactRule: false,
+    }))
+    const sharedText = textOf(sharedNode)
+    assert.match(sharedText, /editorTargetShared Model B/)
+    assert.match(sharedText, /editorSharedSubtitle Model B/)
+    assert.equal(findOne(sharedNode, (entry) => entry.type === 'button' && textOf(entry) === 'editorRemove'), undefined)
+  })
+
+  it('shows validation errors, disables save when invalid, and previews overnight windows', () => {
+    const invalid = client.ScheduleEditor(editorProps({ start: '', end: '17:00' }))
+    const invalidText = textOf(invalid)
+    assert.match(invalidText, /editorErrorRequired/)
+    assert.doesNotMatch(invalidText, /editorPreview/)
+    const alert = findOne(invalid, (entry) => entry.props && entry.props.role === 'alert')
+    assert.ok(alert)
+    assert.equal(alert.type, 'p')
+    const saveButton = findOne(invalid, (entry) => entry.type === 'button' && textOf(entry) === 'editorSave')
+    assert.equal(saveButton.props.disabled, true)
+
+    const overnight = client.ScheduleEditor(editorProps({
+      start: '22:00',
+      end: '06:00',
+      hasExactRule: false,
+      inactiveHint: 'This rule is currently off.',
+    }))
+    const overnightText = textOf(overnight)
+    assert.match(overnightText, /editorPreviewOvernight 22:00 06:00/)
+    assert.match(overnightText, /This rule is currently off\./)
+    assert.equal(findOne(overnight, (entry) => entry.type === 'button' && textOf(entry) === 'editorRemove'), undefined)
+  })
+
+  it('locks fields and actions while saving and exposes the failure message', () => {
+    const node = client.ScheduleEditor(editorProps({
+      saving: true,
+      error: 'Could not save the schedule. denied.',
+    }))
+    const text = textOf(node)
+    assert.match(text, /saving/)
+    assert.match(text, /Could not save the schedule\. denied\./)
+    const saveButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'saving')
+    assert.equal(saveButton.props.disabled, true)
+    const removeButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorRemove')
+    assert.equal(removeButton.props.disabled, true)
+    const backButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'editorBack')
+    assert.equal(backButton.props.disabled, true)
+    for (const input of findAll(node, (entry) => entry.type === 'input')) {
+      assert.equal(input.props.disabled, true)
+    }
+  })
+})
+
+describe('peak-hours dropdown panel', () => {
+  function makeSnapshot(overrides = {}) {
+    return {
+      status: 'ready',
+      enabled: true,
+      held: 2,
+      pendingResumes: 1,
+      utcTime: '10:00',
+      nextChange: '2026-01-01T17:00:00.000Z',
+      rules: [
+        { provider: 'claude', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' },
+      ],
+      error: '',
+      errorKind: null,
+      busy: false,
+      ...overrides,
+    }
+  }
+
+  function makeStore(calls = { toggle: 0, refresh: 0, save: 0 }) {
+    return {
+      calls,
+      snapshot: () => makeSnapshot(),
+      subscribe: () => () => {},
+      refresh: async () => { calls.refresh += 1 },
+      toggle: async () => { calls.toggle += 1 },
+      saveSchedule: async () => { calls.save += 1; return { ok: true, error: '' } },
+    }
+  }
+
+  it('renders the anchored dialog, global switch, close control, and saved providers', () => {
+    const calls = { toggle: 0, refresh: 0, save: 0 }
+    const store = makeStore(calls)
+    const snapshot = makeSnapshot()
+    const panelRef = { current: null }
+    let closed = 0
+    const node = client.PeakHoursPanel({
+      t: keyT,
+      store,
+      remote: makeCatalog([]),
+      snapshot,
+      position: { left: 20, bottom: 60, width: 360, maxHeight: 520 },
+      panelRef,
+      onClose: () => { closed += 1 },
+    })
+    assert.equal(node.type, 'div')
+    assert.equal(node.props.id, 'peak-hours-panel')
+    assert.equal(node.props.role, 'dialog')
+    assert.equal(node.props['aria-modal'], 'false')
+    assert.equal(node.props['aria-label'], 'panelTitle')
+    assert.equal(node.props.ref, panelRef)
+    assert.equal(node.props.className, 'ph-panel')
+    assert.equal(node.props.style.position, 'fixed')
+    assert.equal(node.props.style.left, 20)
+    assert.equal(node.props.style.bottom, 60)
+    assert.equal(node.props.style.width, 360)
+    assert.equal(node.props.style.maxHeight, 520)
+    assert.equal(node.props.style.zIndex, 1000)
+
+    const text = textOf(node)
+    assert.match(text, /panelTitle/)
+    assert.match(text, /panelSubtitle/)
+    assert.match(text, /panelNow 10:00/)
+    assert.match(text, /buttonNextChange 17:00/)
+    assert.match(text, /globalToggleLabel/)
+    assert.match(text, /globalToggleHint/)
+    const listElement = findOne(node, (entry) => entry.type === client.ScheduleList)
+    assert.ok(listElement)
+    assert.equal(listElement.props.disabled, false)
+    const listText = textOf(client.ScheduleList(listElement.props))
+    assert.match(listText, /panelHint/)
+    assert.match(listText, /providersHeading/)
+    assert.match(listText, /claude/)
+    assert.match(listText, /09:00–17:00 UTC/)
+    assert.match(listText, /providersLoading/)
+
+    const switchButton = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props.role === 'switch')
+    assert.ok(switchButton)
+    assert.equal(switchButton.props['aria-checked'], true)
+    assert.equal(switchButton.props.disabled, false)
+    switchButton.props.onClick()
+    assert.equal(calls.toggle, 1)
+    assert.equal(calls.refresh, 0)
+
+    const closeButton = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props['aria-label'] === 'panelClose')
+    assert.ok(closeButton)
+    closeButton.props.onClick()
+    assert.equal(closed, 1)
+  })
+
+  it('shows toggle error feedback with a retry action and reflects a disabled schedule state', () => {
+    const calls = { toggle: 0, refresh: 0, save: 0 }
+    const store = makeStore(calls)
+    const node = client.PeakHoursPanel({
+      t: keyT,
+      store,
+      remote: makeCatalog([]),
+      snapshot: makeSnapshot({ error: 'offline', errorKind: 'toggle' }),
+      panelRef: { current: null },
+      onClose: () => {},
+    })
+    const text = textOf(node)
+    assert.match(text, /buttonToggleError/)
+    assert.match(text, /offline\./)
+    const alert = findOne(node, (entry) => entry.props && entry.props.role === 'alert')
+    assert.ok(alert)
+    assert.equal(alert.type, 'p')
+    const retryButton = findOne(node, (entry) => entry.type === 'button' && textOf(entry) === 'retry')
+    assert.ok(retryButton)
+    retryButton.props.onClick()
+    assert.equal(calls.refresh, 1)
+
+    const failedNode = client.PeakHoursPanel({
+      t: keyT,
+      store,
+      remote: makeCatalog([]),
+      snapshot: makeSnapshot({ status: 'error', error: '', enabled: false, rules: [] }),
+      panelRef: { current: null },
+      onClose: () => {},
+    })
+    const failedText = textOf(failedNode)
+    assert.match(failedText, /buttonError/)
+    const failedSwitch = findOne(failedNode, (entry) => entry.type === 'button' && entry.props && entry.props.role === 'switch')
+    assert.equal(failedSwitch.props.disabled, true)
+    assert.equal(failedSwitch.props['aria-checked'], false)
+  })
+
+  it('locks controls while busy and uses safe default geometry when no anchor is supplied', () => {
+    const calls = { toggle: 0, refresh: 0, save: 0 }
+    const store = makeStore(calls)
+    const node = client.PeakHoursPanel({
+      t: keyT,
+      store,
+      remote: makeCatalog([]),
+      snapshot: makeSnapshot({ busy: true, rules: [{ provider: 'claude', model: null, active: true, peakStart: '09:00', peakEnd: '17:00' }] }),
+      panelRef: { current: null },
+      onClose: () => {},
+    })
+    const switchButton = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props.role === 'switch')
+    assert.equal(switchButton.props.disabled, true)
+    const listElement = findOne(node, (entry) => entry.type === client.ScheduleList)
+    assert.ok(listElement)
+    assert.equal(listElement.props.disabled, true)
+    const listNode = client.ScheduleList(listElement.props)
+    const chip = findOne(listNode, (entry) => entry.type === 'button' && entry.props && entry.props['data-ph-schedule'] === 'provider')
+    assert.ok(chip)
+    assert.equal(chip.props.disabled, true)
+    assert.equal(node.props.style.left, 12)
+    assert.equal(node.props.style.bottom, 12)
+    assert.equal(node.props.style.width, 360)
+  })
+
+  it('clamps dropdown geometry to the viewport and anchors beside a collapsed rail button', () => {
+    const wideTrigger = { getBoundingClientRect: () => ({ left: 100, right: 250, top: 700, width: 150, height: 42 }) }
+    assert.deepEqual(client.panelGeometry(wideTrigger, 1280, 800), {
+      left: 100,
+      bottom: 108,
+      width: 360,
+      maxHeight: 640,
+    })
+    const railTrigger = { getBoundingClientRect: () => ({ left: 4, right: 40, top: 760, width: 36, height: 36 }) }
+    assert.deepEqual(client.panelGeometry(railTrigger, 1280, 800), {
+      left: 48,
+      bottom: 48,
+      width: 360,
+      maxHeight: 640,
+    })
+    const rightEdge = { getBoundingClientRect: () => ({ left: 300, right: 400, top: 300, width: 100, height: 32 }) }
+    assert.equal(client.panelGeometry(rightEdge, 400, 600).left, 28)
+    assert.equal(client.panelGeometry(rightEdge, 400, 600).width, 360)
   })
 })
 
