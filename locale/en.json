@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Model peak hours",
-    "description": "Per-model peak hours in UTC (24-hour clock): pause model calls during each model's peak window, automatically resume conversations when peak hours end, and toggle the schedule from the sidebar.",
+    "description": "Per-provider and per-model peak hours in UTC (24-hour clock): pause model calls during peak windows, resume conversations off-peak, and set schedules for every provider from the sidebar dropdown.",
     "detail": "docs/DETAIL.md"
   }
 }

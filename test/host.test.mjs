@@ -231,7 +231,7 @@ describe('host routes', () => {
     const host = makeCtx({ settings, entryId: 'peak-hours' })
     apply(host.ctx, config, { now: () => at('2026-01-01T10:00:00Z'), startupDelayMs: 60_000 })
     t.after(() => host.ctx.dispose())
-    assert.equal(host.routes.length, 2)
+    assert.equal(host.routes.length, 3)
 
     const [statusRoute, toggleRoute] = host.routes
     const statusResponse = makeResponse()
@@ -284,5 +284,184 @@ describe('host routes', () => {
     await host.routes[1].handler(makeRequest('POST', {}, '{}'), response)
     assert.equal(response.status, 500)
     assert.match(JSON.parse(response.body).error, /persist the toggle/)
+  })
+
+  it('upserts provider and model schedules while preserving other rules', async (t) => {
+    const updates = []
+    const config = {
+      enabled: true,
+      rules: [
+        {
+          provider: 'other',
+          model: 'm',
+          peakStart: '08:00',
+          peakEnd: '09:00',
+          offPeakStart: '09:00',
+          offPeakEnd: '08:00',
+        },
+        { provider: 'p', peakStart: '10:00', peakEnd: '11:00' },
+      ],
+    }
+    const settings = {
+      async update(ns, patch) {
+        updates.push([ns, patch])
+        Object.assign(config, patch)
+      },
+    }
+    const host = makeCtx({ settings, entryId: 'peak-hours' })
+    apply(host.ctx, config, { now: () => at('2026-01-01T10:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+    const scheduleRoute = host.routes[2]
+
+    const providerResponse = makeResponse()
+    await scheduleRoute.handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'set',
+      provider: 'p',
+      model: '',
+      peakStart: '09:00',
+      peakEnd: '17:00',
+    })), providerResponse)
+    assert.equal(providerResponse.status, 200)
+    const providerBody = JSON.parse(providerResponse.body)
+    assert.equal(providerBody.ok, true)
+    assert.equal(providerBody.enabled, true)
+    assert.deepEqual(providerBody.rules.map((item) => [item.provider, item.model, item.peakStart, item.peakEnd]), [
+      ['other', 'm', '08:00', '09:00'],
+      ['p', null, '09:00', '17:00'],
+    ])
+    assert.deepEqual(updates[0][0], 'peak-hours')
+    assert.deepEqual(updates[0][1], {
+      rules: [
+        {
+          provider: 'other',
+          model: 'm',
+          peakStart: '08:00',
+          peakEnd: '09:00',
+          offPeakStart: '09:00',
+          offPeakEnd: '08:00',
+        },
+        { provider: 'p', peakStart: '09:00', peakEnd: '17:00' },
+      ],
+    })
+
+    const modelResponse = makeResponse()
+    await scheduleRoute.handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'set',
+      provider: 'p',
+      model: 'claude-opus',
+      peakStart: '22:00',
+      peakEnd: '06:00',
+    })), modelResponse)
+    assert.equal(modelResponse.status, 200)
+    const modelBody = JSON.parse(modelResponse.body)
+    const override = modelBody.rules.find((item) => item.provider === 'p' && item.model === 'claude-opus')
+    assert.equal(override.peakStart, '22:00')
+    assert.equal(override.peakEnd, '06:00')
+    assert.equal(override.offPeakStart, '06:00')
+    assert.equal(override.offPeakEnd, '22:00')
+    assert.equal(modelBody.rules.filter((item) => item.provider === 'p' && item.model === null).length, 1)
+  })
+
+  it('removes only the exact provider or model selector', async (t) => {
+    const updates = []
+    const config = {
+      enabled: true,
+      rules: [
+        { provider: 'p', peakStart: '09:00', peakEnd: '17:00' },
+        { provider: 'p', model: 'm', peakStart: '22:00', peakEnd: '06:00' },
+        { provider: 'q', peakStart: '09:00', peakEnd: '17:00' },
+      ],
+    }
+    const settings = {
+      async update(ns, patch) {
+        updates.push([ns, patch])
+        Object.assign(config, patch)
+      },
+    }
+    const host = makeCtx({ settings })
+    apply(host.ctx, config, { now: () => at('2026-01-01T10:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+    const response = makeResponse()
+    await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'remove',
+      provider: 'p',
+      model: 'm',
+    })), response)
+    assert.equal(response.status, 200)
+    const body = JSON.parse(response.body)
+    assert.deepEqual(body.rules.map((item) => [item.provider, item.model]), [
+      ['p', null],
+      ['q', null],
+    ])
+    assert.equal(updates.length, 1)
+  })
+
+  it('rejects invalid schedules with 400 and does not persist them', async (t) => {
+    const updates = []
+    const config = { enabled: true, rules: [{ provider: 'p', peakStart: '09:00', peakEnd: '17:00' }] }
+    const settings = {
+      async update(ns, patch) {
+        updates.push([ns, patch])
+        Object.assign(config, patch)
+      },
+    }
+    const host = makeCtx({ settings })
+    apply(host.ctx, config, { now: () => at('2026-01-01T10:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+    for (const [payload, pattern] of [
+      [{ action: 'set', provider: 'p', peakStart: '09:00', peakEnd: '09:00' }, /must differ/],
+      [{ action: 'set', provider: 'p', peakStart: '09:00' }, /must be set together/],
+      [{ action: 'set', provider: '', model: '', peakStart: '09:00', peakEnd: '17:00' }, /provider or model/],
+      [{ action: 'bogus', provider: 'p' }, /action/],
+    ]) {
+      const response = makeResponse()
+      await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify(payload)), response)
+      assert.equal(response.status, 400, JSON.stringify(payload))
+      assert.match(JSON.parse(response.body).error, pattern)
+    }
+    assert.equal(updates.length, 0)
+  })
+
+  it('falls back to the config editor for schedule updates and reports missing persistence', async (t) => {
+    const config = { enabled: true, rules: [{ provider: 'p', peakStart: '09:00', peakEnd: '17:00' }] }
+    const edits = []
+    const entry = { options: { id: 'peak-hours' } }
+    const configEditor = {
+      async edit(target, change) {
+        const next = change({ ...config })
+        edits.push([target, next])
+        Object.assign(config, next)
+      },
+    }
+    const host = makeCtx({ configEditor })
+    host.ctx.fiber.entry = entry
+    apply(host.ctx, config, { now: () => at('2026-01-01T10:00:00Z'), startupDelayMs: 60_000 })
+    t.after(() => host.ctx.dispose())
+
+    const okResponse = makeResponse()
+    await host.routes[2].handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'set',
+      provider: 'p',
+      peakStart: '08:00',
+      peakEnd: '16:00',
+    })), okResponse)
+    assert.equal(okResponse.status, 200)
+    assert.equal(edits.length, 1)
+    assert.equal(edits[0][0], entry)
+    assert.equal(JSON.parse(okResponse.body).rules[0].peakStart, '08:00')
+
+    const failingHost = makeCtx({ entryId: 'peak-hours' })
+    apply(failingHost.ctx, { enabled: true, rules: [] }, {
+      now: () => at('2026-01-01T10:00:00Z'),
+      startupDelayMs: 60_000,
+    })
+    t.after(() => failingHost.ctx.dispose())
+    const failed = makeResponse()
+    await failingHost.routes[2].handler(makeRequest('POST', {}, JSON.stringify({
+      action: 'remove',
+      provider: 'p',
+    })), failed)
+    assert.equal(failed.status, 500)
+    assert.match(JSON.parse(failed.body).error, /persist schedule/)
   })
 })

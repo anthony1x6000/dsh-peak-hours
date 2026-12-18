@@ -8,8 +8,9 @@
  * pass queues stored conversations that were left open during peak hours and
  * resumes them when off-peak begins.
  *
- * The sidebar button and Plugins-page row are provided by `client/client.js`;
- * the two API routes here carry the toggle state and same-origin fence.
+ * The sidebar dropdown, schedule editor, and Plugins-page row are provided by
+ * `client/client.js`; the three API routes here carry status, toggle state,
+ * rule edits, and the same-origin fence.
  *
  * @module dsh-peak-hours
  */
@@ -98,6 +99,25 @@ export function apply(ctx, config = {}, deps = {}) {
   let rulesValid = true
   const currentRules = () => (rulesValid ? normalizedRules : [])
   const isEnabled = () => readValue(config.enabled, true) !== false
+  let writeQueue = Promise.resolve()
+
+  function refreshRules() {
+    try {
+      normalizedRules = normalizeRules(readRules(config))
+      rulesValid = true
+    } catch (error) {
+      rulesValid = false
+      log?.warn?.(`peak-hours: rules ignored: ${messageOf(error)}`)
+    }
+    gate.refresh()
+    resume.processPending()
+  }
+
+  function serializeWrite(task) {
+    const run = writeQueue.then(task, task)
+    writeQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
 
   const gate = new PeakGate({
     enabled: isEnabled,
@@ -123,17 +143,7 @@ export function apply(ctx, config = {}, deps = {}) {
     return deferStream(gate, options, next)
   })
 
-  ctx.on('loader/volatile-update', () => {
-    try {
-      normalizedRules = normalizeRules(readRules(config))
-      rulesValid = true
-    } catch (error) {
-      rulesValid = false
-      log?.warn?.(`peak-hours: rules ignored: ${messageOf(error)}`)
-    }
-    gate.refresh()
-    resume.processPending()
-  })
+  ctx.on('loader/volatile-update', refreshRules)
 
   const status = () => {
     const time = now()
@@ -149,26 +159,89 @@ export function apply(ctx, config = {}, deps = {}) {
     }
   }
 
-  async function toggle() {
-    const next = !isEnabled()
+  async function persist(patch, missingMessage) {
     const settings = getService(ctx, 'settings')
     const entryId = ctx.fiber?.entry?.options?.id ?? ROW_ID
     if (typeof settings?.update === 'function') {
-      await settings.update(entryId, { enabled: next })
-    } else {
-      const editor = getService(ctx, 'configEditor')
-      const entry = ctx.fiber?.entry
-      if (typeof editor?.edit !== 'function' || entry === undefined) {
-        throw new Error('peak-hours cannot persist the toggle in this profile')
-      }
-      await editor.edit(entry, (current) => ({ ...current, enabled: next }))
+      await settings.update(entryId, patch)
+      return
     }
-    return { ...status(), ok: true }
+    const editor = getService(ctx, 'configEditor')
+    const entry = ctx.fiber?.entry
+    if (typeof editor?.edit !== 'function' || entry === undefined) {
+      throw new Error(missingMessage)
+    }
+    await editor.edit(entry, (current) => ({ ...current, ...patch }))
+  }
+
+  async function toggle() {
+    return serializeWrite(async () => {
+      const next = !isEnabled()
+      await persist({ enabled: next }, 'peak-hours cannot persist the toggle in this profile')
+      return { ...status(), ok: true }
+    })
+  }
+
+  function selectorOf(rule) {
+    if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) return undefined
+    const provider = typeof rule.provider === 'string' ? rule.provider.trim() : ''
+    const model = typeof rule.model === 'string' ? rule.model.trim() : ''
+    return { provider, model }
+  }
+
+  function badRequest(message) {
+    const error = new Error(message)
+    error.statusCode = 400
+    return error
+  }
+
+  async function schedule(payload) {
+    return serializeWrite(async () => {
+      const action = payload.action === undefined || payload.action === null ? 'set' : payload.action
+      if (action !== 'set' && action !== 'remove') {
+        throw badRequest(`unsupported schedule action: ${String(action)}`)
+      }
+      const provider = typeof payload.provider === 'string' ? payload.provider.trim() : ''
+      const model = typeof payload.model === 'string' ? payload.model.trim() : ''
+      if (provider === '' && model === '') throw badRequest('choose a provider or model for the schedule')
+
+      const current = readRules(config)
+      const rest = current.filter((rule) => {
+        const selector = selectorOf(rule)
+        return selector === undefined || selector.provider !== provider || selector.model !== model
+      })
+
+      if (action === 'remove' && rest.length === current.length) {
+        return { ...status(), ok: true }
+      }
+
+      let next
+      if (action === 'remove') {
+        next = rest
+      } else {
+        const peakStart = typeof payload.peakStart === 'string' ? payload.peakStart.trim() : ''
+        const peakEnd = typeof payload.peakEnd === 'string' ? payload.peakEnd.trim() : ''
+        if (peakStart === '' && peakEnd === '') throw badRequest('peakStart and peakEnd are required')
+        const rule = { ...(provider === '' ? {} : { provider }), ...(model === '' ? {} : { model }), peakStart, peakEnd }
+        next = [...rest, rule]
+      }
+
+      try {
+        normalizeRules(next)
+      } catch (error) {
+        if (error !== null && typeof error === 'object') error.statusCode = 400
+        throw error
+      }
+
+      await persist({ rules: next }, 'peak-hours cannot persist schedule changes in this profile')
+      refreshRules()
+      return { ...status(), ok: true }
+    })
   }
 
   ctx.inject(['webServer'], (scope) => {
     scope.effect(() => {
-      const disposers = makeRoutes({ status, toggle }).map((route) => scope.webServer.register(route))
+      const disposers = makeRoutes({ status, toggle, schedule }).map((route) => scope.webServer.register(route))
       return () => {
         for (const dispose of disposers) dispose()
       }

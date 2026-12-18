@@ -1,7 +1,8 @@
 # dsh-peak-hours
 
-DeepSeek Harness plugin: per-model peak and off-peak hours (UTC, 24-hour clock)
-with a sidebar toggle and automatic conversation resume when peak hours end.
+DeepSeek Harness plugin: per-provider and per-model peak and off-peak hours
+(UTC, 24-hour clock), edited from a sidebar dropdown, with automatic
+conversation resume when peak hours end.
 
 ## Behavior
 
@@ -20,8 +21,11 @@ with a sidebar toggle and automatic conversation resume when peak hours end.
   skips running sessions, one-shot subagents, and sessions that do not match a
   rule. In-progress goals are re-armed. This follows the recovery concepts of
   `dsh-continue` without requiring that plugin.
-- The sidebar footer button toggles the schedule (`enabled`). The Plugins page
-  row edits the rules table; both apply live without restarting the plugin.
+- The sidebar footer button opens a dropdown panel for every provider in the
+  model catalog. Expand a provider to configure individual models, click a
+  time chip to set or remove its peak window, or use the panel's switch to turn
+  scheduling on or off. The Plugins page row still offers the full rules table
+  for advanced use. All changes apply live without restarting the plugin.
 
 ## Install
 
@@ -31,8 +35,17 @@ bundle row appears as `peak-hours` under `dsh-peak-hours`.
 
 ## Configuration
 
-The sidebar button toggles `enabled`. Open **Plugins → dsh-peak-hours →
-peak-hours** to edit the rules table, or edit the profile patch directly:
+Click **Peak hours** in the sidebar footer to open the dropdown panel. It
+lists every provider from the host model catalog, including providers such as
+Claude, and any provider or model that already has a saved rule. Click a
+provider's time chip to set its schedule, or expand the provider to set hours
+for one of its models. The time editor accepts a UTC peak window
+(`HH:MM`–`HH:MM`, overnight allowed), previews the schedule, and can remove the
+exact provider or model rule. The switch at the top of the panel toggles
+`enabled` without deleting rules.
+
+For direct table editing, open **Plugins → dsh-peak-hours → peak-hours** or
+edit the profile patch directly:
 
 ```yaml
 - insert:
@@ -52,6 +65,13 @@ peak-hours** to edit the rules table, or edit the profile patch directly:
 Times are UTC. `offPeakStart` and `offPeakEnd` may be omitted; the plugin
 derives the complement. Rules are matched in provider+model, model, provider
 order, and duplicate selectors are rejected.
+
+The dropdown writes rules through `POST /api/peak-hours/schedule` with a JSON
+body such as
+`{"action":"set","provider":"claude","model":"","peakStart":"09:00","peakEnd":"17:00"}`
+or `{"action":"remove","provider":"claude","model":"claude-opus"}`. The same
+endpoint serves the model-wide selector when `provider` is blank and `model`
+is set.
 
 ## Development
 

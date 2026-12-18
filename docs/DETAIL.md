@@ -4,8 +4,10 @@
 Rules select a provider, a model, or both; while the selected route is in its
 peak window, new model calls wait. When peak hours are over, held calls resume
 in the same conversation and conversations that were interrupted during peak
-hours are resumed at startup. A sidebar footer button toggles the whole
-schedule; the Plugins page row edits the rule table.
+hours are resumed at startup. A sidebar footer dropdown lists the model
+catalog's providers and models, lets each provider or model peak window be
+edited or removed, and includes a global scheduling switch. The Plugins page
+row remains an advanced rule-table editor.
 
 ## What a rule contains
 
@@ -71,14 +73,35 @@ Sessions with a normal closed turn and no active goal stay idle.
 
 ## Toggle and configuration surfaces
 
-- **Sidebar footer button**: reads `/api/peak-hours/status` and posts to
-  `/api/peak-hours/toggle`. The toggle writes the volatile `enabled` field
-  through the settings service (or the config editor fallback), so the change
-  applies live. The button shows On/Off when the sidebar is wide and an icon
-  when collapsed; `aria-pressed` is exposed once the state is known. Failed
-  reads or toggles surface a visible Retry state, a compact error indicator in
-  the collapsed rail, and a tooltip with the failure and the configuration
-  path. The tooltip also shows the next schedule change when one is pending.
+- **Sidebar footer dropdown**: the button reads `/api/peak-hours/status` and
+  opens an anchored panel instead of toggling directly. It shows the current
+  UTC time and next change, a `role="switch"` control that posts
+  `/api/peak-hours/toggle`, and the provider list built from the host model
+  catalog plus any saved rule-only provider or model. Expand a provider with
+  its caret to see its models; each provider and model row has a schedule chip
+  showing its exact window, inherited/shared schedule, off state, or a prompt
+  to set hours. Clicking a chip switches the panel to a peak-window editor
+  with `HH:MM` start/end inputs, validation, an overnight preview, save, and
+  remove (only when that exact selector has a saved rule). Model tables also
+  surface model-wide rules separately so shared rules stay editable. The
+  panel closes on outside click or Escape, restores focus to the trigger, and
+  stays usable beside a collapsed icon-only sidebar. Catalog loading or
+  failure is reported inline without hiding saved-rule providers; failed
+  status reads or toggles show a Retry action. The trigger label reflects
+  On/Off, loading, saving, or retry, and its tooltip includes the next schedule
+  change and a pointer to the panel.
+- **Schedule API**: `POST /api/peak-hours/schedule` accepts a JSON object up to
+  4 KB with the same-origin fence: `{ "action": "set" | "remove", "provider" :
+  "...", "model": "...", "peakStart": "HH:MM", "peakEnd": "HH:MM" }`.
+  `action` defaults to `set`; at least one of provider or model is required.
+  Set replaces the exact selector's rule (preserving other rules and explicit
+  off-peak fields elsewhere), validates the resulting table with the same
+  normalizer, and persists `rules` through the settings service or config
+  editor fallback. Remove deletes only that exact selector. Invalid windows,
+  bodies, or selectors return 400 JSON; persistence failures return 500. The
+  client's schedule writes reconcile status silently on failure and return the
+  error to the inline editor. Toggle and schedule writes are serialized on the
+  host so concurrent changes cannot overwrite each other.
 - **Plugins page row**: `dsh-peak-hours#peak-hours` renders the rules table,
   loading provider and model choices from the host model catalog. It uses one
   atomic `rules` set operation, shows the current UTC time and enabled state,
@@ -87,6 +110,9 @@ Sessions with a normal closed turn and no active goal stay idle.
 - **Host config**: `enabled` and `rules` are volatile. Malformed runtime rule
   updates are logged and ignored (the plugin falls back to no rules) until a
   valid update arrives.
+- **Plugins page row and direct config**: still supported for bulk or advanced
+  editing, including explicit off-peak fields and arbitrary stored rules that
+  are not currently in the catalog.
 
 ## Limitations
 

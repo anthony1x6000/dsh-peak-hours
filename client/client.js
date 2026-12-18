@@ -1,12 +1,13 @@
 /**
  * dsh-peak-hours client half.
  *
- * Two seats share one configuration surface:
- * - the Plugins-page row edits the per-provider/model UTC peak and off-peak
- *   table through the host config form;
- * - a sidebar footer button reads `/api/peak-hours/status` and posts
- *   `/api/peak-hours/toggle`, so the schedule can be switched without opening
- *   the Plugins page.
+ * Two configuration surfaces share the same rules:
+ * - the sidebar footer button opens a dropdown panel that reads
+ *   `/api/peak-hours/status`, toggles scheduling through
+ *   `/api/peak-hours/toggle`, and edits each provider or model's UTC peak
+ *   window through `/api/peak-hours/schedule`;
+ * - the Plugins-page row still edits the full provider/model peak and
+ *   off-peak table through the host config form for advanced configuration.
  *
  * Plain JS on purpose: the host module table already provides React and the
  * theme tokens; no client build step or primitive import is required.
@@ -24,6 +25,9 @@ window.__ModuleLoader__.load({
 		const KEY = "dsh-peak-hours#peak-hours";
 		const STATUS_URL = "/api/peak-hours/status";
 		const TOGGLE_URL = "/api/peak-hours/toggle";
+		const SCHEDULE_URL = "/api/peak-hours/schedule";
+		const DEFAULT_PEAK_START = "09:00";
+		const DEFAULT_PEAK_END = "17:00";
 
 		const en = {
 			summary: "Hold matching model calls during their UTC peak hours and resume conversations off-peak.",
@@ -55,16 +59,60 @@ window.__ModuleLoader__.load({
 			buttonLabel: "Peak hours",
 			buttonOn: "On",
 			buttonOff: "Off",
-			buttonAria: "Toggle peak-hours scheduling",
+			buttonAria: "Open peak-hours settings",
 			buttonHintOn: "Peak hours are on. Matching model calls wait until their off-peak window.",
 			buttonHintOff: "Peak hours are off. Model calls are not held.",
-			buttonConfigureHint: "Configure rules under Plugins → dsh-peak-hours → peak-hours.",
+			buttonConfigureHint: "Open peak hours to choose a provider or model and set its UTC peak window.",
 			buttonLoading: "Loading…",
 			buttonSaving: "Saving…",
 			buttonRetry: "Retry",
 			buttonError: "Could not read peak-hours status.",
 			buttonToggleError: "Could not toggle peak-hours scheduling.",
 			buttonNextChange: "Next schedule change at {time} UTC.",
+			panelTitle: "Peak hours",
+			panelSubtitle: "Pick a provider or model and set its UTC peak window.",
+			panelHint: "Click a time to edit that schedule. Expand a provider to set model-specific hours.",
+			panelClose: "Close peak-hours settings",
+			panelNow: "Current UTC time {time}.",
+			globalToggleLabel: "Peak-hours scheduling",
+			globalToggleHint: "Off pauses every schedule without removing rules.",
+			providersHeading: "Providers",
+			sharedHeading: "Model-wide schedules",
+			sharedHeadingHint: "Applies to the model across providers unless a more specific rule overrides it.",
+			providersLoading: "Loading providers and models…",
+			providersEmpty: "No providers reported yet. Saved rules still appear below.",
+			providerModelsShow: "Show models for {provider}",
+			providerModelsHide: "Hide models for {provider}",
+			providerModels: "Models from {provider}",
+			scheduleSet: "Set peak hours",
+			scheduleOff: "Off",
+			scheduleInherited: "Inherited",
+			scheduleShared: "Shared by model",
+			scheduleEditProviderAria: "Edit peak hours for {provider}",
+			scheduleEditModelAria: "Edit peak hours for {model} under {provider}",
+			scheduleEditSharedAria: "Edit model-wide peak hours for {model}",
+			editorBack: "Back",
+			editorTargetProvider: "Provider schedule",
+			editorProviderSubtitle: "Applies to every {provider} model unless a model-specific rule overrides it.",
+			editorTargetModel: "Model schedule · {model}",
+			editorModelSubtitle: "Applies only to {model} under {provider}.",
+			editorTargetShared: "Model-wide schedule · {model}",
+			editorSharedSubtitle: "Applies to {model} across providers unless a more specific rule overrides it.",
+			editorHint: "UTC, 24-hour HH:MM. Overnight windows are allowed, for example 22:00 to 06:00.",
+			editorPreview: "Model calls pause from {start} to {end} UTC every day; off-peak resumes the rest of the day.",
+			editorPreviewOvernight: "Pauses from {start} to {end} UTC and ends the next day.",
+			editorInheritedProvider: "Currently inherits {provider}: {start}–{end} UTC.",
+			editorInheritedShared: "Currently inherits the model-wide schedule: {start}–{end} UTC.",
+			editorInactiveHint: "This rule is currently off. Save a peak window to turn it on.",
+			editorRemoveHint: "Removing the rule turns these peak hours off; any inherited schedule applies again.",
+			editorSave: "Save schedule",
+			editorRemove: "Remove schedule",
+			editorErrorRequired: "Enter both peak start and peak end.",
+			editorErrorStart: "Enter peak start as HH:MM between 00:00 and 23:59.",
+			editorErrorEnd: "Enter peak end as HH:MM between 00:00 and 24:00.",
+			editorErrorSame: "Peak start and peak end must differ.",
+			editorSaveFailed: "Could not save the schedule.",
+			editorRemoveFailed: "Could not remove the schedule.",
 		};
 		const zh = {
 			summary: "在匹配模型的高峰时段（UTC）暂停模型调用，并在高峰结束后自动恢复对话。",
@@ -96,16 +144,60 @@ window.__ModuleLoader__.load({
 			buttonLabel: "高峰时段",
 			buttonOn: "开启",
 			buttonOff: "关闭",
-			buttonAria: "切换模型高峰时段调度",
+			buttonAria: "打开高峰时段设置",
 			buttonHintOn: "高峰时段已开启：匹配的模型调用会暂停到低谷时段。",
 			buttonHintOff: "高峰时段已关闭：不会暂停模型调用。",
-			buttonConfigureHint: "可在「插件 → dsh-peak-hours → peak-hours」中配置规则。",
+			buttonConfigureHint: "打开高峰时段，选择提供方或模型并设置其 UTC 高峰区间。",
 			buttonLoading: "加载中…",
 			buttonSaving: "保存中…",
 			buttonRetry: "重试",
 			buttonError: "无法读取高峰时段状态。",
 			buttonToggleError: "无法切换高峰时段调度。",
 			buttonNextChange: "下一次调度变更：{time} UTC。",
+			panelTitle: "高峰时段",
+			panelSubtitle: "选择提供方或模型，设置其 UTC 高峰区间。",
+			panelHint: "点击时间即可编辑对应日程。展开提供方可设置单个模型的高峰时段。",
+			panelClose: "关闭高峰时段设置",
+			panelNow: "当前 UTC 时间：{time}。",
+			globalToggleLabel: "高峰时段调度",
+			globalToggleHint: "关闭后暂停所有日程，但不会删除规则。",
+			providersHeading: "提供方",
+			sharedHeading: "模型级日程",
+			sharedHeadingHint: "适用于该模型的各个提供方，除非有更具体的规则覆盖。",
+			providersLoading: "正在加载提供方与模型…",
+			providersEmpty: "尚未报告任何提供方。已保存的规则仍会显示。",
+			providerModelsShow: "展开 {provider} 的模型",
+			providerModelsHide: "收起 {provider} 的模型",
+			providerModels: "{provider} 的模型",
+			scheduleSet: "设置高峰时段",
+			scheduleOff: "关闭",
+			scheduleInherited: "继承",
+			scheduleShared: "模型级共享",
+			scheduleEditProviderAria: "编辑 {provider} 的高峰时段",
+			scheduleEditModelAria: "编辑 {provider} 下 {model} 的高峰时段",
+			scheduleEditSharedAria: "编辑 {model} 的模型级高峰时段",
+			editorBack: "返回",
+			editorTargetProvider: "提供方日程",
+			editorProviderSubtitle: "适用于 {provider} 的所有模型，除非单个模型规则覆盖。",
+			editorTargetModel: "模型日程 · {model}",
+			editorModelSubtitle: "仅适用于 {provider} 下的 {model}。",
+			editorTargetShared: "模型级日程 · {model}",
+			editorSharedSubtitle: "适用于 {model} 的各个提供方，除非有更具体的规则覆盖。",
+			editorHint: "使用 UTC，24 小时制 HH:MM，允许跨午夜，例如 22:00 到 06:00。",
+			editorPreview: "每天 {start} 至 {end} UTC 暂停模型调用；其余时间恢复。",
+			editorPreviewOvernight: "{start} 至次日 {end} UTC 暂停模型调用。",
+			editorInheritedProvider: "当前继承 {provider}：{start}–{end} UTC。",
+			editorInheritedShared: "当前继承模型级日程：{start}–{end} UTC。",
+			editorInactiveHint: "该规则当前为关闭状态。保存高峰区间即可开启。",
+			editorRemoveHint: "移除规则后，这里的高峰时段将关闭，并恢复适用的继承日程。",
+			editorSave: "保存日程",
+			editorRemove: "移除日程",
+			editorErrorRequired: "请填写高峰开始和结束时间。",
+			editorErrorStart: "高峰开始时间应为 00:00 到 23:59 的 HH:MM。",
+			editorErrorEnd: "高峰结束时间应为 00:00 到 24:00 的 HH:MM。",
+			editorErrorSame: "高峰开始和结束时间不能相同。",
+			editorSaveFailed: "无法保存日程。",
+			editorRemoveFailed: "无法移除日程。",
 		};
 
 		/**
@@ -231,6 +323,206 @@ window.__ModuleLoader__.load({
 		 * Provider choices: every catalog provider, then a saved provider the
 		 * catalog no longer offers so a stale rule is never silently rewritten.
 		 */
+
+		function selectorPart(value) {
+			return typeof value === "string" ? value.trim() : "";
+		}
+
+		function selectorKey(provider, model) {
+			return provider + "\u0000" + model;
+		}
+
+		function scheduleTimeText(minutes) {
+			if (minutes === 1440) return "24:00";
+			return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+		}
+
+		/** Validate one edited peak window before posting it to the host. */
+		function parseScheduleWindow(startText, endText) {
+			const start = typeof startText === "string" ? startText.trim() : "";
+			const end = typeof endText === "string" ? endText.trim() : "";
+			if (start === "" || end === "") {
+				return { valid: false, error: "editorErrorRequired", start, end };
+			}
+			const startMinutes = parseTime(start);
+			const endMinutes = parseTime(end);
+			if (startMinutes === undefined || startMinutes >= 1440) {
+				return { valid: false, error: "editorErrorStart", start, end };
+			}
+			if (endMinutes === undefined) {
+				return { valid: false, error: "editorErrorEnd", start, end };
+			}
+			if (startMinutes === endMinutes) {
+				return { valid: false, error: "editorErrorSame", start, end };
+			}
+			return {
+				valid: true,
+				error: "",
+				start,
+				end,
+				startText: scheduleTimeText(startMinutes),
+				endText: scheduleTimeText(endMinutes),
+				startMinutes,
+				endMinutes,
+				overnight: endMinutes < startMinutes,
+			};
+		}
+
+		function activeWindowOf(rule) {
+			if (!rule || rule.active !== true) return null;
+			if (typeof rule.peakStart !== "string" || typeof rule.peakEnd !== "string") return null;
+			const start = rule.peakStart.trim();
+			const end = rule.peakEnd.trim();
+			if (start === "" || end === "") return null;
+			return { start, end };
+		}
+
+		function findRule(rules, provider, model) {
+			if (!Array.isArray(rules)) return null;
+			const wantedProvider = selectorPart(provider);
+			const wantedModel = selectorPart(model);
+			for (const raw of rules) {
+				if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+				if (selectorPart(raw.provider) === wantedProvider && selectorPart(raw.model) === wantedModel) return raw;
+			}
+			return null;
+		}
+
+		/**
+		 * Provider/model rows for the dropdown panel: catalog entries first, then
+		 * any provider or model that only exists in the saved rules. Each model
+		 * resolves its exact rule, shared model-wide rule, provider rule, and the
+		 * winning schedule (`model` > `shared` > `provider`).
+		 */
+		function buildProviderTree(groups, rules) {
+			const groupList = Array.isArray(groups) ? groups : [];
+			const ruleList = Array.isArray(rules) ? rules : [];
+			const providerMap = new Map();
+			const providerOrder = [];
+			const modelNames = new Map();
+
+			const ensureProvider = (id, name) => {
+				let entry = providerMap.get(id);
+				if (!entry) {
+					entry = { id, name: name || id, label: name || id, rule: null, models: [], modelMap: new Map() };
+					providerMap.set(id, entry);
+					providerOrder.push(entry);
+				} else if (name && entry.name === entry.id) {
+					entry.name = name;
+					entry.label = name;
+				}
+				return entry;
+			};
+			const ensureModel = (providerEntry, id, name) => {
+				let model = providerEntry.modelMap.get(id);
+				if (!model) {
+					const label = name || modelNames.get(id) || id;
+					model = {
+						id,
+						name: label,
+						label,
+						rule: null,
+						sharedRule: null,
+						providerRule: null,
+						inheritedRule: null,
+						inheritedSource: null,
+						effectiveRule: null,
+						effectiveSource: null,
+					};
+					providerEntry.modelMap.set(id, model);
+					providerEntry.models.push(model);
+				} else if (name && model.name === model.id) {
+					model.name = name;
+					model.label = name;
+				}
+				return model;
+			};
+
+			for (const group of groupList) {
+				if (!group || typeof group.id !== "string" || group.id.trim() === "") continue;
+				const id = group.id.trim();
+				const name = typeof group.name === "string" ? group.name.trim() : "";
+				const providerEntry = ensureProvider(id, name);
+				const models = Array.isArray(group.models) ? group.models : [];
+				for (const model of models) {
+					if (!model || typeof model.id !== "string" || model.id.trim() === "") continue;
+					const modelId = model.id.trim();
+					const modelName = typeof model.name === "string" ? model.name.trim() : "";
+					if (modelName && !modelNames.has(modelId)) modelNames.set(modelId, modelName);
+					ensureModel(providerEntry, modelId, modelName);
+				}
+			}
+
+			const bySelector = new Map();
+			const sharedMap = new Map();
+			const sharedOrder = [];
+			for (const raw of ruleList) {
+				if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+				const provider = selectorPart(raw.provider);
+				const model = selectorPart(raw.model);
+				if (provider === "" && model === "") continue;
+				const key = selectorKey(provider, model);
+				if (bySelector.has(key)) continue;
+				bySelector.set(key, raw);
+				if (provider !== "" && model !== "") {
+					const providerEntry = ensureProvider(provider, "");
+					ensureModel(providerEntry, model, "");
+				} else if (provider !== "") {
+					ensureProvider(provider, "");
+				} else if (!sharedMap.has(model)) {
+					sharedMap.set(model, raw);
+					sharedOrder.push(model);
+				}
+			}
+
+			for (const providerEntry of providerOrder) {
+				for (const model of providerEntry.models) {
+					if ((model.name === model.id || model.name === "") && modelNames.has(model.id)) {
+						model.name = modelNames.get(model.id);
+						model.label = model.name;
+					}
+				}
+			}
+
+			const shared = sharedOrder.map((model) => {
+				const label = modelNames.get(model) || model;
+				return { id: model, model, name: label, label, rule: sharedMap.get(model) };
+			});
+
+			for (const providerEntry of providerOrder) {
+				providerEntry.rule = bySelector.get(selectorKey(providerEntry.id, "")) || null;
+				for (const model of providerEntry.models) {
+					model.rule = bySelector.get(selectorKey(providerEntry.id, model.id)) || null;
+					model.sharedRule = sharedMap.get(model.id) || null;
+					model.providerRule = providerEntry.rule;
+					model.inheritedRule = model.sharedRule || model.providerRule || null;
+					model.inheritedSource = model.sharedRule ? "shared" : (model.providerRule ? "provider" : null);
+					model.effectiveRule = model.rule || model.inheritedRule;
+					model.effectiveSource = model.rule ? "model" : model.inheritedSource;
+				}
+				delete providerEntry.modelMap;
+			}
+
+			return { providers: providerOrder, shared };
+		}
+
+		function panelGeometry(trigger, viewportWidth, viewportHeight) {
+			const width = typeof viewportWidth === "number" && viewportWidth > 0 ? viewportWidth : 1280;
+			const height = typeof viewportHeight === "number" && viewportHeight > 0 ? viewportHeight : 800;
+			const panelWidth = Math.min(360, Math.max(240, width - 24));
+			const rect = trigger && typeof trigger.getBoundingClientRect === "function"
+				? trigger.getBoundingClientRect()
+				: null;
+			if (!rect) {
+				return { left: 12, bottom: 12, width: panelWidth, maxHeight: Math.min(640, Math.max(200, height - 24)) };
+			}
+			const anchorLeft = rect.width < 80 ? rect.right + 8 : rect.left;
+			const left = Math.max(12, Math.min(anchorLeft, width - panelWidth - 12));
+			const bottom = Math.max(12, height - rect.top + 8);
+			const maxHeight = Math.min(640, Math.max(160, rect.top - 24));
+			return { left, bottom, width: panelWidth, maxHeight };
+		}
+
 		function providerChoices(groups, current) {
 			const choices = [];
 			const seen = new Set();
@@ -362,6 +654,31 @@ window.__ModuleLoader__.load({
 			background: "var(--dsw-alias-brand-primary)",
 			color: "var(--dsw-alias-label-on-color)",
 		};
+		const PANEL_CSS = `
+.ph-panel { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); box-shadow: var(--dsw-elevation-prominent); }
+.ph-panel h2, .ph-panel p { margin: 0; }
+.ph-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 16px; cursor: pointer; white-space: nowrap; }
+.ph-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.ph-btn:disabled, .ph-chip:disabled, .ph-icon-btn:disabled, .ph-switch:disabled { opacity: .55; cursor: default; }
+.ph-btn-primary { border: none; background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-on-color); font-weight: 500; }
+.ph-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-brand-primary); filter: brightness(1.06); }
+.ph-btn-danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+.ph-chip { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; max-width: 220px; height: 26px; padding: 0 8px; overflow: hidden; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 16px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; flex: 0 0 auto; }
+.ph-chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.ph-chip[data-kind="activeExact"] { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.ph-chip[data-kind="set"] { border-style: dashed; }
+.ph-icon-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: none; border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; flex: 0 0 auto; }
+.ph-icon-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.ph-switch { box-sizing: border-box; position: relative; width: 38px; height: 22px; padding: 2px; border: none; border-radius: 11px; background: var(--dsw-alias-border-l4); cursor: pointer; flex: 0 0 auto; transition: background-color 120ms ease; }
+.ph-switch[aria-checked="true"] { background: var(--dsw-alias-brand-primary); }
+.ph-switch-knob { display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--dsw-alias-label-on-color); transition: transform 120ms ease; }
+.ph-switch[aria-checked="true"] .ph-switch-knob { transform: translateX(16px); }
+.ph-input { box-sizing: border-box; height: 32px; min-width: 0; width: 100%; padding: 0 10px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; }
+.ph-input:focus { border-color: var(--dsw-alias-brand-primary); }
+.ph-chip:focus-visible, .ph-btn:focus-visible, .ph-icon-btn:focus-visible, .ph-switch:focus-visible, .ph-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.ph-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ph-provider-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`;
 
 		/**
 		 * The row's page: its one-liner, or the editable rules table whose
@@ -521,12 +838,16 @@ window.__ModuleLoader__.load({
 			pendingResumes: 0,
 			utcTime: "",
 			nextChange: null,
+			rules: [],
 			error: "",
 			errorKind: null,
 			busy: false,
 		};
 
 		function statusFields(body, previous) {
+			const rules = Array.isArray(body.rules)
+				? body.rules.map((rule) => (rule && typeof rule === "object" ? { ...rule } : rule))
+				: (Array.isArray(previous.rules) ? previous.rules : []);
 			return {
 				status: "ready",
 				enabled: body.enabled === true,
@@ -534,6 +855,7 @@ window.__ModuleLoader__.load({
 				pendingResumes: typeof body.pendingResumes === "number" ? body.pendingResumes : 0,
 				utcTime: typeof body.utcTime === "string" ? body.utcTime : "",
 				nextChange: typeof body.nextChange === "string" ? body.nextChange : null,
+				rules,
 				error: "",
 				errorKind: null,
 				busy: typeof previous.busy === "boolean" ? previous.busy : false,
@@ -621,6 +943,38 @@ window.__ModuleLoader__.load({
 					}
 				}
 			};
+			const saveSchedule = async (payload) => {
+				if (disposed) return { ok: false, error: "Peak-hours settings are unavailable." };
+				if (state.busy) return { ok: false, error: "Another peak-hours change is already in progress." };
+				const id = ++sequence;
+				publish({ busy: true, error: "", errorKind: null });
+				try {
+					const response = await fetchImpl(SCHEDULE_URL, {
+						method: "POST",
+						headers: { accept: "application/json", "content-type": "application/json" },
+						body: JSON.stringify(payload),
+					});
+					const body = await response.json();
+					if (!response.ok || body.ok === false) {
+						throw new Error(body && body.error ? body.error : "HTTP " + response.status);
+					}
+					if (disposed || id !== sequence) return { ok: false, error: "Peak-hours settings changed again." };
+					publish({ ...statusFields(body, state), busy: false });
+					return { ok: true, error: "" };
+				} catch (error) {
+					if (disposed || id !== sequence) return { ok: false, error: "Peak-hours settings changed again." };
+					const message = errorMessage(error);
+					const reconcileId = ++sequence;
+					try {
+						const body = await fetchStatus();
+						if (disposed || reconcileId !== sequence) return { ok: false, error: message };
+						publish({ ...statusFields(body, state), busy: false });
+					} catch {
+						if (!disposed && reconcileId === sequence) publish({ busy: false });
+					}
+					return { ok: false, error: message };
+				}
+			};
 			const subscribe = (listener) => {
 				listeners.add(listener);
 				return () => listeners.delete(listener);
@@ -629,7 +983,7 @@ window.__ModuleLoader__.load({
 				disposed = true;
 				listeners.clear();
 			};
-			return { snapshot, subscribe, refresh, toggle, dispose };
+			return { snapshot, subscribe, refresh, toggle, saveSchedule, dispose };
 		}
 
 		function statusIcon(color, enabled) {
@@ -659,17 +1013,657 @@ window.__ModuleLoader__.load({
 			}
 		}
 
+		function ruleDisplay(rule, translate) {
+			if (!rule) return { label: translate("scheduleSet"), active: false, configured: false };
+			const window = activeWindowOf(rule);
+			if (!window) return { label: translate("scheduleOff"), active: false, configured: true };
+			return { label: window.start + "–" + window.end + " UTC", active: true, configured: true, start: window.start, end: window.end };
+		}
+
+		const scheduleRowStyle = {
+			display: "flex",
+			alignItems: "center",
+			gap: 8,
+			minHeight: 32,
+			minWidth: 0,
+			padding: "2px 6px",
+			borderRadius: "var(--dsw-radius-md)",
+		};
+		const scheduleNameStyle = {
+			flex: "1 1 auto",
+			minWidth: 0,
+			overflow: "hidden",
+			textOverflow: "ellipsis",
+			whiteSpace: "nowrap",
+			fontSize: 13,
+			lineHeight: "18px",
+			fontWeight: 500,
+			color: "var(--dsw-alias-label-primary)",
+		};
+		const sectionHeadingStyle = {
+			fontSize: 12,
+			lineHeight: "16px",
+			fontWeight: 600,
+			color: "var(--dsw-alias-label-secondary)",
+		};
+
+		/**
+		 * Scrollable provider/model list inside the dropdown panel. Catalog
+		 * loading or failure never hides providers that already have saved rules.
+		 */
+		function ScheduleList(props) {
+			const {
+				t,
+				tree,
+				catalog,
+				expanded,
+				onToggleExpand,
+				onSelect,
+				onRetryCatalog,
+				disabled,
+			} = props;
+			const translate = typeof t === "function" ? t : (key) => en[key] ?? key;
+			const providers = tree && Array.isArray(tree.providers) ? tree.providers : [];
+			const shared = tree && Array.isArray(tree.shared) ? tree.shared : [];
+			const catalogStatus = catalog && catalog.status ? catalog.status : "ready";
+			const expandedMap = expanded || {};
+			const sections = [];
+
+			sections.push(h("p", { key: "hint", style: noteStyle }, translate("panelHint")));
+
+			if (catalogStatus === "loading") {
+				sections.push(h("p", { key: "catalog-loading", style: noteStyle, role: "status" }, translate("providersLoading")));
+			} else if (catalogStatus === "error") {
+				const detail = catalog && catalog.error ? " " + endSentence(catalog.error) : "";
+				sections.push(h("div", {
+					key: "catalog-error",
+					role: "alert",
+					style: { display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" },
+				},
+					h("p", { style: errorStyle }, translate("catalogFailed") + detail),
+					h("button", {
+						type: "button",
+						className: "ph-btn",
+						onClick: onRetryCatalog,
+					}, translate("retry"))));
+			}
+
+			if (providers.length > 0) {
+				sections.push(h("div", { key: "providers-heading", style: sectionHeadingStyle }, translate("providersHeading")));
+				sections.push(h("div", {
+					key: "providers",
+					role: "list",
+					style: { display: "flex", flexDirection: "column", gap: 2 },
+				}, providers.map((provider) => {
+					const hasModels = Array.isArray(provider.models) && provider.models.length > 0;
+					const isOpen = Boolean(expandedMap[provider.id]);
+					const providerDisplay = ruleDisplay(provider.rule, translate);
+					const providerKind = !provider.rule ? "set" : (providerDisplay.active ? "activeExact" : "off");
+					const providerAria = translate("scheduleEditProviderAria", { provider: provider.label });
+					const toggleProvider = () => {
+						if (hasModels && !disabled) onToggleExpand(provider.id);
+					};
+					return h("div", {
+						key: provider.id,
+						role: "listitem",
+						style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
+					},
+						h("div", { className: "ph-row", style: scheduleRowStyle },
+							hasModels
+								? h("button", {
+									key: "caret",
+									type: "button",
+									className: "ph-icon-btn",
+									"aria-expanded": isOpen,
+									"aria-label": translate(isOpen ? "providerModelsHide" : "providerModelsShow", { provider: provider.label }),
+									disabled,
+									onClick: toggleProvider,
+								}, isOpen ? "▾" : "▸")
+								: h("span", { key: "caret", "aria-hidden": "true", style: { width: 22, flex: "0 0 auto" } }),
+							h("span", { key: "name", className: "ph-provider-name", style: scheduleNameStyle, title: provider.label }, provider.label),
+							h("button", {
+								key: "chip",
+								type: "button",
+								className: "ph-chip",
+								"data-kind": providerKind,
+								"data-ph-schedule": "provider",
+								"aria-label": providerAria,
+								title: providerAria,
+								disabled,
+								onClick: () => {
+									if (disabled) return;
+									onSelect({
+										kind: "provider",
+										provider: provider.id,
+										providerLabel: provider.label,
+										model: "",
+										modelLabel: "",
+										exactRule: provider.rule,
+									});
+								},
+							}, providerDisplay.label)),
+						hasModels && isOpen
+							? h("div", {
+								role: "group",
+								"aria-label": translate("providerModels", { provider: provider.label }),
+								style: {
+									display: "flex",
+									flexDirection: "column",
+									gap: 2,
+									marginLeft: 16,
+									paddingLeft: 10,
+									borderLeft: ".5px solid var(--dsw-alias-border-l2)",
+								},
+							}, provider.models.map((model) => {
+								let label;
+								let kind;
+								if (model.rule) {
+									const exact = ruleDisplay(model.rule, translate);
+									label = exact.label;
+									kind = exact.active ? "activeExact" : "off";
+								} else if (model.effectiveRule) {
+									const inherited = ruleDisplay(model.effectiveRule, translate);
+									const source = translate(model.effectiveSource === "shared" ? "scheduleShared" : "scheduleInherited");
+									label = inherited.label + " · " + source;
+									kind = inherited.active ? "activeInherited" : "off";
+								} else {
+									label = translate("scheduleSet");
+									kind = "set";
+								}
+								const modelAria = translate("scheduleEditModelAria", { model: model.label, provider: provider.label });
+								return h("div", {
+									key: model.id,
+									role: "listitem",
+									className: "ph-row",
+									style: scheduleRowStyle,
+								},
+									h("span", {
+										style: { ...scheduleNameStyle, fontSize: 12, fontWeight: 400 },
+										title: model.label,
+									}, model.label),
+									h("button", {
+										type: "button",
+										className: "ph-chip",
+										"data-kind": kind,
+										"data-ph-schedule": "model",
+										"aria-label": modelAria,
+										title: modelAria,
+										disabled,
+										onClick: () => {
+											if (disabled) return;
+											onSelect({
+												kind: "model",
+												provider: provider.id,
+												providerLabel: provider.label,
+												model: model.id,
+												modelLabel: model.label,
+												exactRule: model.rule,
+											});
+										},
+									}, label));
+							}))
+							: null);
+				})));
+			}
+
+			if (providers.length === 0 && shared.length === 0 && catalogStatus === "ready") {
+				sections.push(h("p", { key: "empty", style: noteStyle }, translate("providersEmpty")));
+			}
+
+			if (shared.length > 0) {
+				sections.push(h("div", { key: "shared-heading", style: sectionHeadingStyle }, translate("sharedHeading")));
+				sections.push(h("p", { key: "shared-hint", style: noteStyle }, translate("sharedHeadingHint")));
+				sections.push(h("div", {
+					key: "shared",
+					role: "list",
+					style: { display: "flex", flexDirection: "column", gap: 2 },
+				}, shared.map((item) => {
+					const display = ruleDisplay(item.rule, translate);
+					const kind = display.active ? "activeExact" : "off";
+					const sharedAria = translate("scheduleEditSharedAria", { model: item.label });
+					return h("div", {
+						key: item.id,
+						role: "listitem",
+						className: "ph-row",
+						style: scheduleRowStyle,
+					},
+						h("span", { style: scheduleNameStyle, title: item.label }, item.label),
+						h("button", {
+							type: "button",
+							className: "ph-chip",
+							"data-kind": kind,
+							"data-ph-schedule": "shared",
+							"aria-label": sharedAria,
+							title: sharedAria,
+							disabled,
+							onClick: () => {
+								if (disabled) return;
+								onSelect({
+									kind: "shared",
+									provider: "",
+									providerLabel: "",
+									model: item.model,
+									modelLabel: item.label,
+									exactRule: item.rule,
+								});
+							},
+						}, display.label));
+				})));
+			}
+
+			return h("div", { style: { display: "flex", flexDirection: "column", gap: 10 } }, sections);
+		}
+
+		/** Peak-window editor shown inside the panel for one provider/model selector. */
+		function ScheduleEditor(props) {
+			const {
+				t,
+				target,
+				start,
+				end,
+				window,
+				saving,
+				error,
+				inheritedHint,
+				inactiveHint,
+				hasExactRule,
+				disabled,
+				onStartChange,
+				onEndChange,
+				onSave,
+				onRemove,
+				onBack,
+			} = props;
+			const translate = typeof t === "function" ? t : (key) => en[key] ?? key;
+			const kind = target && target.kind ? target.kind : "provider";
+			const modelLabel = target && (target.modelLabel || target.model) ? (target.modelLabel || target.model) : "";
+			const providerLabel = target && (target.providerLabel || target.provider) ? (target.providerLabel || target.provider) : "";
+			let titleKey;
+			let subtitleKey;
+			if (kind === "shared") {
+				titleKey = "editorTargetShared";
+				subtitleKey = "editorSharedSubtitle";
+			} else if (kind === "model") {
+				titleKey = "editorTargetModel";
+				subtitleKey = "editorModelSubtitle";
+			} else {
+				titleKey = "editorTargetProvider";
+				subtitleKey = "editorProviderSubtitle";
+			}
+			const title = translate(titleKey, { model: modelLabel, provider: providerLabel });
+			const subtitle = translate(subtitleKey, { model: modelLabel, provider: providerLabel });
+			const invalid = !window || !window.valid;
+			const saveDisabled = Boolean(invalid || saving || disabled);
+			const shownError = error
+				|| (invalid ? translate(window && window.error ? window.error : "editorErrorRequired") : "");
+			const preview = !invalid
+				? translate(window.overnight ? "editorPreviewOvernight" : "editorPreview", {
+					start: window.startText,
+					end: window.endText,
+				})
+				: "";
+			const field = (labelKey, value, change, key) => h("label", {
+				key,
+				style: {
+					display: "flex",
+					flexDirection: "column",
+					gap: 4,
+					minWidth: 0,
+					fontSize: 12,
+					lineHeight: "16px",
+					color: "var(--dsw-alias-label-secondary)",
+				},
+			},
+				h("span", null, translate(labelKey)),
+				h("input", {
+					type: "text",
+					inputMode: "text",
+					placeholder: "HH:MM",
+					maxLength: 5,
+					spellCheck: false,
+					autoComplete: "off",
+					className: "ph-input",
+					value,
+					"aria-label": translate(labelKey),
+					disabled: Boolean(saving || disabled),
+					autoFocus: key === "start",
+					onChange: (event) => change(event.target.value),
+				}));
+
+			return h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: "12px 14px 14px" } },
+				h("div", { style: { display: "flex", alignItems: "flex-start", gap: 8 } },
+					h("button", {
+						type: "button",
+						className: "ph-btn",
+						disabled: Boolean(saving),
+						onClick: onBack,
+					}, translate("editorBack")),
+					h("div", { style: { minWidth: 0, flex: "1 1 auto", display: "flex", flexDirection: "column", gap: 2 } },
+						h("div", { style: { fontSize: 13, lineHeight: "18px", fontWeight: 600, color: "var(--dsw-alias-label-primary)" } }, title),
+						h("p", { style: noteStyle }, subtitle))),
+				inactiveHint ? h("p", { style: noteStyle }, inactiveHint) : null,
+				inheritedHint ? h("p", { style: noteStyle }, inheritedHint) : null,
+				h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 } },
+					field("peakStart", start, onStartChange, "start"),
+					field("peakEnd", end, onEndChange, "end")),
+				h("p", { style: noteStyle }, translate("editorHint")),
+				preview
+					? h("p", {
+						style: { ...noteStyle, color: "var(--dsw-alias-label-secondary)" },
+						"aria-live": "polite",
+					}, preview)
+					: null,
+				shownError ? h("p", { style: errorStyle, role: "alert" }, shownError) : null,
+				h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+					h("button", {
+						type: "button",
+						className: "ph-btn ph-btn-primary",
+						disabled: saveDisabled,
+						onClick: onSave,
+					}, saving ? translate("saving") : translate("editorSave")),
+					hasExactRule
+						? h("button", {
+							type: "button",
+							className: "ph-btn ph-btn-danger",
+							disabled: Boolean(saving || disabled),
+							onClick: onRemove,
+						}, translate("editorRemove"))
+						: null),
+				hasExactRule ? h("p", { style: noteStyle }, translate("editorRemoveHint")) : null);
+		}
+
+		/** Dropdown panel body: global switch, error recovery, provider list, or editor. */
+		function PeakHoursPanel(props) {
+			const { t, store, remote, snapshot, position, panelRef, onClose } = props;
+			const translate = typeof t === "function" ? t : (key) => en[key] ?? key;
+			const state = snapshot || initialStatus;
+			const [catalog, retryCatalog] = useCatalog(remote);
+			const [expanded, setExpanded] = React.useState({});
+			const [editor, setEditor] = React.useState(null);
+			const [saving, setSaving] = React.useState(false);
+			const [editorError, setEditorError] = React.useState("");
+			const aliveRef = React.useRef(true);
+			React.useEffect(() => {
+				aliveRef.current = true;
+				return () => {
+					aliveRef.current = false;
+				};
+			}, []);
+
+			const rules = Array.isArray(state.rules) ? state.rules : [];
+			const groups = catalog && catalog.status === "ready" && Array.isArray(catalog.groups) ? catalog.groups : [];
+			const tree = buildProviderTree(groups, rules);
+			const ready = state.status === "ready";
+			const busy = Boolean(state.busy);
+			const controlsDisabled = busy || !ready;
+			const toggleDisabled = !store || busy || !ready;
+			const nextTime = utcClock(state.nextChange);
+			const errorText = state.error
+				? (state.errorKind === "toggle" ? translate("buttonToggleError") : translate("buttonError"))
+					+ " " + endSentence(state.error)
+				: (state.status === "error" ? translate("buttonError") : "");
+			const geometry = position || panelGeometry(null);
+
+			const openEditor = (selection) => {
+				const provider = selection.provider || "";
+				const model = selection.model || "";
+				const exact = findRule(rules, provider, model);
+				let prefill = exact ? activeWindowOf(exact) : null;
+				if (!prefill && selection.kind === "model") {
+					const inherited = findRule(rules, "", model) || findRule(rules, provider, "");
+					prefill = inherited ? activeWindowOf(inherited) : null;
+				}
+				setEditorError("");
+				setSaving(false);
+				setEditor({
+					kind: selection.kind,
+					provider: selection.provider,
+					providerLabel: selection.providerLabel,
+					model: selection.model,
+					modelLabel: selection.modelLabel,
+					start: prefill ? prefill.start : DEFAULT_PEAK_START,
+					end: prefill ? prefill.end : DEFAULT_PEAK_END,
+				});
+			};
+			const closeEditor = () => {
+				if (saving) return;
+				setEditor(null);
+				setEditorError("");
+			};
+			const changeStart = (value) => {
+				setEditorError("");
+				setEditor((current) => (current ? { ...current, start: value } : current));
+			};
+			const changeEnd = (value) => {
+				setEditorError("");
+				setEditor((current) => (current ? { ...current, end: value } : current));
+			};
+			const saveEditor = async () => {
+				if (!editor || saving || !store) return;
+				const window = parseScheduleWindow(editor.start, editor.end);
+				if (!window.valid) return;
+				setSaving(true);
+				setEditorError("");
+				const result = await store.saveSchedule({
+					action: "set",
+					provider: editor.kind === "shared" ? "" : editor.provider,
+					model: editor.kind === "provider" ? "" : editor.model,
+					peakStart: window.startText,
+					peakEnd: window.endText,
+				});
+				if (!aliveRef.current) return;
+				setSaving(false);
+				if (result.ok) {
+					setEditor(null);
+					setEditorError("");
+				} else {
+					setEditorError(translate("editorSaveFailed") + (result.error ? " " + endSentence(result.error) : ""));
+				}
+			};
+			const removeRule = async () => {
+				if (!editor || saving || !store) return;
+				setSaving(true);
+				setEditorError("");
+				const result = await store.saveSchedule({
+					action: "remove",
+					provider: editor.kind === "shared" ? "" : editor.provider,
+					model: editor.kind === "provider" ? "" : editor.model,
+				});
+				if (!aliveRef.current) return;
+				setSaving(false);
+				if (result.ok) {
+					setEditor(null);
+					setEditorError("");
+				} else {
+					setEditorError(translate("editorRemoveFailed") + (result.error ? " " + endSentence(result.error) : ""));
+				}
+			};
+			const toggle = () => {
+				if (!store || toggleDisabled) return;
+				void store.toggle();
+			};
+			const retry = () => {
+				if (!store || busy) return;
+				void store.refresh();
+			};
+
+			let body;
+			if (editor) {
+				const window = parseScheduleWindow(editor.start, editor.end);
+				const exactRule = findRule(rules, editor.provider || "", editor.model || "");
+				const hasExactRule = Boolean(exactRule);
+				let inheritedHint = "";
+				if (editor.kind === "model" && !exactRule) {
+					const sharedRule = findRule(rules, "", editor.model || "");
+					const providerRule = findRule(rules, editor.provider || "", "");
+					const inheritedRule = sharedRule || providerRule;
+					const inheritedWindow = inheritedRule ? activeWindowOf(inheritedRule) : null;
+					if (inheritedWindow) {
+						inheritedHint = sharedRule
+							? translate("editorInheritedShared", { start: inheritedWindow.start, end: inheritedWindow.end })
+							: translate("editorInheritedProvider", {
+								provider: editor.providerLabel,
+								start: inheritedWindow.start,
+								end: inheritedWindow.end,
+							});
+					}
+				}
+				const inactiveHint = exactRule && !activeWindowOf(exactRule) ? translate("editorInactiveHint") : "";
+				const error = window.valid ? editorError : translate(window.error);
+				body = h(ScheduleEditor, {
+					key: "editor",
+					t,
+					target: {
+						kind: editor.kind,
+						provider: editor.provider,
+						providerLabel: editor.providerLabel,
+						model: editor.model,
+						modelLabel: editor.modelLabel,
+					},
+					start: editor.start,
+					end: editor.end,
+					window,
+					saving,
+					error,
+					inheritedHint,
+					inactiveHint,
+					hasExactRule,
+					disabled: controlsDisabled,
+					onStartChange: changeStart,
+					onEndChange: changeEnd,
+					onSave: saveEditor,
+					onRemove: removeRule,
+					onBack: closeEditor,
+				});
+			} else {
+				body = h(ScheduleList, {
+					key: "list",
+					t,
+					tree,
+					catalog,
+					expanded,
+					onToggleExpand: (id) => setExpanded((current) => ({ ...current, [id]: !current[id] })),
+					onSelect: openEditor,
+					onRetryCatalog: retryCatalog,
+					disabled: controlsDisabled,
+				});
+			}
+
+			return h("div", {
+				ref: panelRef,
+				id: "peak-hours-panel",
+				role: "dialog",
+				"aria-modal": "false",
+				"aria-label": translate("panelTitle"),
+				className: "ph-panel",
+				style: {
+					position: "fixed",
+					left: geometry.left,
+					bottom: geometry.bottom,
+					width: geometry.width,
+					maxHeight: geometry.maxHeight,
+					zIndex: 1000,
+					display: "flex",
+					flexDirection: "column",
+					overflow: "hidden",
+				},
+			},
+				h("div", {
+					style: {
+						display: "flex",
+						flexDirection: "column",
+						gap: 10,
+						padding: "12px 14px",
+						borderBottom: "1px solid var(--dsw-alias-border-l2)",
+						flex: "0 0 auto",
+					},
+				},
+					h("div", { style: { display: "flex", alignItems: "flex-start", gap: 8 } },
+						h("div", { style: { minWidth: 0, flex: "1 1 auto", display: "flex", flexDirection: "column", gap: 2 } },
+							h("h2", { style: { fontSize: 14, lineHeight: "20px", fontWeight: 600, color: "var(--dsw-alias-label-primary)" } }, translate("panelTitle")),
+							h("p", { style: noteStyle }, translate("panelSubtitle"))),
+						h("button", {
+							type: "button",
+							className: "ph-btn",
+							"aria-label": translate("panelClose"),
+							title: translate("panelClose"),
+							style: { width: 28, padding: 0, fontSize: 16, lineHeight: "1" },
+							onClick: () => {
+								if (typeof onClose === "function") onClose();
+							},
+						}, "×")),
+					h("p", { style: noteStyle },
+						translate("panelNow", { time: state.utcTime || "--:--" })
+							+ (nextTime ? " " + translate("buttonNextChange", { time: nextTime }) : "")),
+					h("div", {
+						style: {
+							display: "flex",
+							alignItems: "center",
+							justifyContent: "space-between",
+							gap: 10,
+							padding: "8px 10px",
+							borderRadius: "var(--dsw-radius-md)",
+							background: "var(--dsw-alias-bg-layer-3)",
+							border: ".5px solid var(--dsw-alias-border-l2)",
+						},
+					},
+						h("div", { style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 } },
+							h("span", {
+								style: { fontSize: 12, lineHeight: "16px", fontWeight: 600, color: "var(--dsw-alias-label-primary)" },
+							}, translate("globalToggleLabel")),
+							h("span", { style: { ...noteStyle, fontSize: 11, lineHeight: "15px" } }, translate("globalToggleHint"))),
+						h("button", {
+							type: "button",
+							className: "ph-switch",
+							role: "switch",
+							"aria-checked": state.enabled === true,
+							"aria-label": translate("globalToggleLabel"),
+							disabled: toggleDisabled,
+							onClick: toggle,
+						}, h("span", { className: "ph-switch-knob", "aria-hidden": "true" }))),
+					errorText
+						? h("div", {
+							style: {
+								display: "flex",
+								alignItems: "flex-start",
+								justifyContent: "space-between",
+								gap: 8,
+							},
+						},
+							h("p", { style: errorStyle, role: "alert" }, errorText),
+							h("button", {
+								type: "button",
+								className: "ph-btn",
+								disabled: busy,
+								onClick: retry,
+							}, translate("retry")))
+						: null),
+				h("div", {
+					style: {
+						flex: "1 1 auto",
+						minHeight: 0,
+						overflowY: "auto",
+						padding: editor ? 0 : "10px 12px 12px",
+					},
+				}, body));
+		}
+
 		/**
 		 * Sidebar footer action. The host hands it only `wide`; `t` comes from the
-		 * registration's locale namespace and `store` is bound by apply().
+		 * registration's locale namespace and `store`/`remote` are bound by
+		 * apply(). Clicking opens the dropdown panel instead of toggling directly.
 		 */
 		function PeakHoursButton(props) {
-			const { t, wide, store } = props;
+			const { t, wide, store, remote } = props;
 			const translate = typeof t === "function" ? t : (key) => en[key] ?? key;
 			const isWide = wide !== false;
 			const [snapshot, setSnapshot] = React.useState(store ? store.snapshot() : { ...initialStatus });
 			const [hover, setHover] = React.useState(false);
 			const [focused, setFocused] = React.useState(false);
+			const [open, setOpen] = React.useState(false);
+			const [viewport, setViewport] = React.useState(null);
+			const triggerRef = React.useRef(null);
+			const panelRef = React.useRef(null);
 			React.useEffect(() => {
 				if (!store) return undefined;
 				let mounted = true;
@@ -693,6 +1687,41 @@ window.__ModuleLoader__.load({
 					}
 				};
 			}, [store]);
+			React.useEffect(() => {
+				if (!open) return undefined;
+				if (typeof document === "undefined") return undefined;
+				const onPointerDown = (event) => {
+					const target = event.target;
+					const trigger = triggerRef.current;
+					const panel = panelRef.current;
+					if (trigger && typeof trigger.contains === "function" && trigger.contains(target)) return;
+					if (panel && typeof panel.contains === "function" && panel.contains(target)) return;
+					setOpen(false);
+				};
+				const onKeyDown = (event) => {
+					if (!event || event.key !== "Escape") return;
+					if (typeof event.preventDefault === "function") event.preventDefault();
+					setOpen(false);
+					const trigger = triggerRef.current;
+					if (trigger && typeof trigger.focus === "function") trigger.focus();
+				};
+				const onResize = () => {
+					if (typeof window === "undefined") return;
+					setViewport({ width: window.innerWidth, height: window.innerHeight });
+				};
+				document.addEventListener("pointerdown", onPointerDown);
+				document.addEventListener("keydown", onKeyDown);
+				if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+					window.addEventListener("resize", onResize);
+				}
+				return () => {
+					document.removeEventListener("pointerdown", onPointerDown);
+					document.removeEventListener("keydown", onKeyDown);
+					if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+						window.removeEventListener("resize", onResize);
+					}
+				};
+			}, [open]);
 			const ready = snapshot.status === "ready";
 			const errored = Boolean(snapshot.error) || snapshot.status === "error";
 			let stateLabel;
@@ -736,7 +1765,7 @@ window.__ModuleLoader__.load({
 				padding: isWide ? "0 10px" : 0,
 				border: "none",
 				borderRadius: isWide ? "var(--dsw-radius-md)" : "50%",
-				background: hover && !disabled ? "var(--dsw-alias-interactive-bg-hover)" : "transparent",
+				background: (hover || open) && !disabled ? "var(--dsw-alias-interactive-bg-hover)" : "transparent",
 				color: snapshot.enabled ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-label-tertiary)",
 				font: "inherit",
 				fontSize: 14,
@@ -747,11 +1776,14 @@ window.__ModuleLoader__.load({
 				outlineOffset: -2,
 				overflow: "hidden",
 			};
-			return h("button", {
+			const trigger = h("button", {
+				ref: triggerRef,
 				type: "button",
 				style,
 				"aria-label": translate("buttonAria") + ": " + stateLabel,
-				"aria-pressed": ready ? snapshot.enabled : undefined,
+				"aria-haspopup": "dialog",
+				"aria-expanded": open,
+				"aria-controls": "peak-hours-panel",
 				"aria-busy": snapshot.busy,
 				title: hint,
 				"data-peak-hours-toggle": "true",
@@ -762,8 +1794,8 @@ window.__ModuleLoader__.load({
 				onBlur: () => setFocused(false),
 				onClick: () => {
 					if (!store || disabled) return;
-					if (errored || !ready) void store.refresh();
-					else void store.toggle();
+					setOpen((current) => !current);
+					if (!snapshot.busy) void store.refresh();
 				},
 			},
 				statusIcon(iconColor, snapshot.enabled),
@@ -785,10 +1817,37 @@ window.__ModuleLoader__.load({
 								marginLeft: "auto",
 								fontSize: 12,
 								lineHeight: "16px",
-								fontWeight: 600,
+							fontWeight: 600,
+							color: labelColor,
+						},
+					}, stateLabel),
+						h("span", {
+							"aria-hidden": "true",
+							style: {
+								flex: "0 0 auto",
+								display: "inline-flex",
+								alignItems: "center",
+								justifyContent: "center",
+								width: 16,
+								height: 16,
 								color: labelColor,
+								transform: open ? "rotate(180deg)" : "none",
+								transition: "transform 120ms ease",
 							},
-						}, stateLabel))
+						}, h("svg", {
+							viewBox: "0 0 12 12",
+							width: 12,
+							height: 12,
+							"aria-hidden": "true",
+							focusable: "false",
+						}, h("path", {
+							d: "M2.5 4.5 6 8l3.5-3.5",
+							fill: "none",
+							stroke: "currentColor",
+							strokeWidth: 1.4,
+							strokeLinecap: "round",
+							strokeLinejoin: "round",
+						}))))
 					: null,
 				errored && !isWide
 					? h("span", {
@@ -796,11 +1855,37 @@ window.__ModuleLoader__.load({
 						style: {
 							position: "absolute",
 							top: isWide ? 8 : 4,
-							right: isWide ? 10 : 4,
+								right: isWide ? 10 : 4,
 							width: 6,
 							height: 6,
 							borderRadius: "50%",
 							background: errorColor,
+						},
+					})
+					: null);
+			const geometry = open
+				? panelGeometry(
+					triggerRef.current,
+					viewport ? viewport.width : (typeof window !== "undefined" ? window.innerWidth : undefined),
+					viewport ? viewport.height : (typeof window !== "undefined" ? window.innerHeight : undefined),
+				)
+				: null;
+			return h(React.Fragment, null,
+				h("style", null, PANEL_CSS),
+				trigger,
+				open && store
+					? h(PeakHoursPanel, {
+						key: "panel",
+						t: translate,
+						store,
+						remote,
+						snapshot,
+						position: geometry,
+						panelRef,
+						onClose: () => {
+							setOpen(false);
+							const element = triggerRef.current;
+							if (element && typeof element.focus === "function") element.focus();
 						},
 					})
 					: null);
@@ -840,7 +1925,7 @@ window.__ModuleLoader__.load({
 				order: 5,
 				label,
 				locale: NS,
-			}, (props) => h(PeakHoursButton, { ...props, store })));
+			}, (props) => h(PeakHoursButton, { ...props, store, remote: ctx.remote })));
 		}
 
 		module.exports.name = "dsh-peak-hours-client";
@@ -848,10 +1933,14 @@ window.__ModuleLoader__.load({
 		module.exports.KEY = KEY;
 		module.exports.STATUS_URL = STATUS_URL;
 		module.exports.TOGGLE_URL = TOGGLE_URL;
+		module.exports.SCHEDULE_URL = SCHEDULE_URL;
 		module.exports.inject = inject;
 		module.exports.apply = apply;
 		module.exports.draftFrom = draftFrom;
 		module.exports.draftErrors = draftErrors;
+		module.exports.parseScheduleWindow = parseScheduleWindow;
+		module.exports.buildProviderTree = buildProviderTree;
+		module.exports.panelGeometry = panelGeometry;
 		module.exports.providerChoices = providerChoices;
 		module.exports.modelChoices = modelChoices;
 		module.exports.loadCatalog = loadCatalog;
@@ -860,6 +1949,9 @@ window.__ModuleLoader__.load({
 		module.exports.utcClock = utcClock;
 		module.exports.createStatusStore = createStatusStore;
 		module.exports.RulesPage = RulesPage;
+		module.exports.ScheduleList = ScheduleList;
+		module.exports.ScheduleEditor = ScheduleEditor;
+		module.exports.PeakHoursPanel = PeakHoursPanel;
 		module.exports.PeakHoursButton = PeakHoursButton;
 		return module.exports;
 	},

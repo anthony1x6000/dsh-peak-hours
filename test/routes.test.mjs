@@ -12,11 +12,12 @@ async function call(route, request) {
 }
 
 describe('routes', () => {
-  it('advertises two exact anonymous paths', () => {
-    const routes = makeRoutes({ status: () => ({}), toggle: async () => ({}) })
+  it('advertises three exact anonymous paths', () => {
+    const routes = makeRoutes({ status: () => ({}), toggle: async () => ({}), schedule: async () => ({}) })
     assert.deepEqual(routes.map((route) => [route.kind, route.path, route.auth]), [
       ['exact', '/api/peak-hours/status', 'anonymous'],
       ['exact', '/api/peak-hours/toggle', 'anonymous'],
+      ['exact', '/api/peak-hours/schedule', 'anonymous'],
     ])
   })
 
@@ -102,6 +103,76 @@ describe('routes', () => {
     const response = await call(routes[1], makeRequest('POST', {}, '{}'))
     assert.equal(response.status, 500)
     assert.deepEqual(JSON.parse(response.body), { ok: false, error: 'cannot save' })
+  })
+
+  it('passes a parsed schedule body to the schedule handler', async () => {
+    const received = []
+    const routes = makeRoutes({
+      status: () => ({}),
+      toggle: async () => ({}),
+      schedule: async (payload) => {
+        received.push(payload)
+        return { ok: true, enabled: true, rules: [] }
+      },
+    })
+    const body = JSON.stringify({ action: 'set', provider: 'claude', model: '', peakStart: '09:00', peakEnd: '17:00' })
+    const response = await call(routes[2], makeRequest('POST', {}, body))
+    assert.equal(response.status, 200)
+    assert.deepEqual(received, [{ action: 'set', provider: 'claude', model: '', peakStart: '09:00', peakEnd: '17:00' }])
+    assert.deepEqual(JSON.parse(response.body), { ok: true, enabled: true, rules: [] })
+  })
+
+  it('rejects cross-site, non-POST, and malformed schedule requests', async () => {
+    let calls = 0
+    const routes = makeRoutes({
+      status: () => ({}),
+      toggle: async () => ({}),
+      schedule: async () => {
+        calls += 1
+        return {}
+      },
+    })
+    assert.equal((await call(routes[2], makeRequest('GET', {}, ''))).status, 403)
+    assert.equal((await call(routes[2], makeRequest('POST', { 'sec-fetch-site': 'cross-site' }, '{}'))).status, 403)
+    assert.equal((await call(routes[2], makeRequest('POST', { origin: 'https://evil.example' }, '{}'))).status, 403)
+    const badJson = await call(routes[2], makeRequest('POST', {}, '{'))
+    assert.equal(badJson.status, 400)
+    assert.match(JSON.parse(badJson.body).error, /JSON/i)
+    const notObject = await call(routes[2], makeRequest('POST', {}, '[]'))
+    assert.equal(notObject.status, 400)
+    assert.equal(calls, 0)
+  })
+
+  it('surfaces schedule handler validation and persistence failures as JSON', async () => {
+    const invalid = makeRoutes({
+      status: () => ({}),
+      toggle: async () => ({}),
+      schedule: async () => {
+        const error = new Error('peakStart and peakEnd must differ')
+        error.statusCode = 400
+        throw error
+      },
+    })
+    const invalidResponse = await call(invalid[2], makeRequest('POST', {}, '{}'))
+    assert.equal(invalidResponse.status, 400)
+    assert.deepEqual(JSON.parse(invalidResponse.body), {
+      ok: false,
+      error: 'peakStart and peakEnd must differ',
+    })
+
+    const failed = makeRoutes({
+      status: () => ({}),
+      toggle: async () => ({}),
+      schedule: async () => {
+        throw new Error('cannot save schedule')
+      },
+    })
+    const failedResponse = await call(failed[2], makeRequest('POST', {}, '{}'))
+    assert.equal(failedResponse.status, 500)
+    assert.deepEqual(JSON.parse(failedResponse.body), {
+      ok: false,
+      error: 'cannot save schedule',
+    })
   })
 })
 
