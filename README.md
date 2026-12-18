@@ -6,16 +6,25 @@ conversation resume when peak hours end.
 
 ## Behavior
 
-- Each rule selects a `provider`, a `model`, or both, and a UTC peak window
-  `[peakStart, peakEnd)`. Windows may cross midnight; `24:00` is accepted as an
-  end time.
+- Each rule selects a `provider`, a `model`, or both, and one or more UTC peak
+  windows `[peakStart, peakEnd)` (`windows: [{start, end}, ...]`). Windows may
+  cross midnight; `24:00` is accepted as an end time. Rules may limit peak days
+  with `weekdays` (ISO `1`=Monday … `7`=Sunday, blank means every day) and
+  exclude full UTC dates with `holidays` (`YYYY-MM-DD`). A single-window rule can
+  still use the legacy `peakStart`/`peakEnd` fields.
 - While a matching model call is inside its peak window, the plugin holds the
   call at the shared `llm/stream` step. When the window ends (or the plugin is
   disabled or the rule changes), the same turn continues automatically.
 - Most specific rule wins: `provider+model` > `model` > `provider`. Unmatched
   routes are untouched. A rule with both peak times blank is inactive.
-- Off-peak is the exact complement of peak. Leave both off-peak fields blank to
-  derive it, or enter the exact complement explicitly.
+- Off-peak is every instant outside the peak windows (weekends and holidays
+  included in full). For a legacy single-window rule, leave both off-peak fields
+  blank to derive the exact complement, or enter the exact complement
+  explicitly; multi-window rules derive off-peak and reject explicit off-peak
+  fields.
+- The dropdown editor includes a one-click **Apply DeepSeek preset** action:
+  01:00–04:00 and 06:00–10:00 UTC, Monday–Friday, excluding Chinese public
+  holidays from 2025 through 2027.
 - At startup the plugin scans stored conversations that were left open during
   peak hours and queues them for resumption at the next off-peak boundary. It
   skips running sessions, one-shot subagents, and sessions that do not match a
@@ -66,12 +75,32 @@ Times are UTC. `offPeakStart` and `offPeakEnd` may be omitted; the plugin
 derives the complement. Rules are matched in provider+model, model, provider
 order, and duplicate selectors are rejected.
 
+For multiple windows, repeatable peak days, and holidays, use `windows`,
+`weekdays` (ISO weekday numbers with `1` = Monday), and `holidays`:
+
+```yaml
+- provider: deepseek
+  windows:
+    - { start: '01:00', end: '04:00' }
+    - { start: '06:00', end: '10:00' }
+  weekdays: [1, 2, 3, 4, 5]
+  holidays: ['2026-01-01', '2026-02-16']
+```
+
+Mixing `windows` with `peakStart`/`peakEnd` is rejected. The weekday and
+holiday masks apply to the UTC calendar day of each instant, so an overnight
+window active on Friday covers Friday 00:00–06:00 and Friday 22:00–23:59, but
+not Saturday morning.
+
 The dropdown writes rules through `POST /api/peak-hours/schedule` with a JSON
 body such as
-`{"action":"set","provider":"claude","model":"","peakStart":"09:00","peakEnd":"17:00"}`
+`{"action":"set","provider":"claude","model":"","peakStart":"09:00","peakEnd":"17:00"}`,
+`{"action":"set","provider":"deepseek","windows":[{"start":"01:00","end":"04:00"}],"weekdays":[1,2,3,4,5],"holidays":["2026-01-01"]}`,
+`{"action":"set","provider":"deepseek","model":"deepseek-v4.1-flash","preset":"deepseek"}`,
 or `{"action":"remove","provider":"claude","model":"claude-opus"}`. The same
 endpoint serves the model-wide selector when `provider` is blank and `model`
-is set.
+is set. The `deepseek` preset expands to both windows, the Monday–Friday mask,
+and the Chinese public holiday dates on the host.
 
 ## Development
 
