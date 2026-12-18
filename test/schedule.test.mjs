@@ -317,7 +317,7 @@ describe('multiple peak windows', () => {
     assert.equal(isPeakAt(normalized, at('2026-01-10T01:30:00Z')), false)
     assert.equal(isPeakAt(normalized, at('2026-01-11T07:00:00Z')), false)
     assert.equal(isPeakAt(normalized, at('2026-01-01T01:30:00Z')), false)
-    assert.equal(isPeakAt(normalized, at('2026-01-02T02:00:00Z')), false)
+    assert.equal(isPeakAt(normalized, at('2026-01-02T02:00:00Z')), true)
     assert.equal(isPeakAt(normalized, at('2026-01-05T01:30:00Z')), true)
   })
 

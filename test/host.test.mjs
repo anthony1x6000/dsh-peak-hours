@@ -470,14 +470,18 @@ describe('host routes', () => {
   })
 
   it('validates the preset and extended rule fields in the config schema', () => {
+    const read = (value) => (value && typeof value.get === 'function' ? value.get() : value)
     const parsed = Config({ enabled: true, rules: [] })
-    assert.deepEqual(parsed.rules, [])
-    assert.deepEqual(Config({ enabled: true, rules: [{
+    assert.deepEqual(read(parsed.rules), [])
+    const extended = read(Config({ enabled: true, rules: [{
       provider: 'p',
       windows: [{ start: '01:00', end: '04:00' }],
       weekdays: [1, 2, 3, 4, 5],
       holidays: ['2026-01-01'],
-    }] }).rules[0].windows, [{ start: '01:00', end: '04:00' }])
+    }] }).rules)
+    assert.deepEqual(extended[0].windows, [{ start: '01:00', end: '04:00' }])
+    assert.deepEqual(extended[0].weekdays, [1, 2, 3, 4, 5])
+    assert.deepEqual(extended[0].holidays, ['2026-01-01'])
   })
 
   it('stores multi-window, weekday, and holiday schedules through the schedule route', async (t) => {
