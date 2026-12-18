@@ -928,6 +928,7 @@ describe('schedule list render', () => {
     { provider: 'other', model: 'c', active: false, peakStart: null, peakEnd: null },
     { provider: null, model: 'b', active: true, peakStart: '01:00', peakEnd: '02:00' },
     { provider: 'gone', model: null, active: true, peakStart: '03:00', peakEnd: '04:00' },
+    { provider: 'stale', model: null, active: false, peakStart: null, peakEnd: null },
     { provider: 'stale', model: 'old', active: false, peakStart: null, peakEnd: null },
   ]
 
@@ -1254,7 +1255,7 @@ describe('peak-hours dropdown panel', () => {
     const listText = textOf(client.ScheduleList(listElement.props))
     assert.match(listText, /panelHint/)
     assert.match(listText, /providersHeading/)
-    assert.match(listText, /Claude/)
+    assert.match(listText, /claude/)
     assert.match(listText, /09:00–17:00 UTC/)
     assert.match(listText, /providersLoading/)
 
