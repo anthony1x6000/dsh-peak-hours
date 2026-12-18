@@ -915,7 +915,11 @@ describe('provider tree', () => {
 
 describe('schedule list render', () => {
   const groups = [
-    { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'a', name: 'Model A' }, { id: 'b', name: 'Model B' }] },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      models: [{ id: 'a', name: 'Model A' }, { id: 'b', name: 'Model B' }, { id: 'd', name: 'Model D' }],
+    },
     { id: 'other', name: 'Other', models: [{ id: 'b', name: 'Model B' }, { id: 'c', name: 'Model C' }] },
   ]
   const rules = [
@@ -1244,11 +1248,15 @@ describe('peak-hours dropdown panel', () => {
     assert.match(text, /buttonNextChange 17:00/)
     assert.match(text, /globalToggleLabel/)
     assert.match(text, /globalToggleHint/)
-    assert.match(text, /panelHint/)
-    assert.match(text, /providersHeading/)
-    assert.match(text, /Claude/)
-    assert.match(text, /09:00–17:00 UTC/)
-    assert.match(text, /providersLoading/)
+    const listElement = findOne(node, (entry) => entry.type === client.ScheduleList)
+    assert.ok(listElement)
+    assert.equal(listElement.props.disabled, false)
+    const listText = textOf(client.ScheduleList(listElement.props))
+    assert.match(listText, /panelHint/)
+    assert.match(listText, /providersHeading/)
+    assert.match(listText, /Claude/)
+    assert.match(listText, /09:00–17:00 UTC/)
+    assert.match(listText, /providersLoading/)
 
     const switchButton = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props.role === 'switch')
     assert.ok(switchButton)
@@ -1314,7 +1322,11 @@ describe('peak-hours dropdown panel', () => {
     })
     const switchButton = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props.role === 'switch')
     assert.equal(switchButton.props.disabled, true)
-    const chip = findOne(node, (entry) => entry.type === 'button' && entry.props && entry.props['data-ph-schedule'] === 'provider')
+    const listElement = findOne(node, (entry) => entry.type === client.ScheduleList)
+    assert.ok(listElement)
+    assert.equal(listElement.props.disabled, true)
+    const listNode = client.ScheduleList(listElement.props)
+    const chip = findOne(listNode, (entry) => entry.type === 'button' && entry.props && entry.props['data-ph-schedule'] === 'provider')
     assert.ok(chip)
     assert.equal(chip.props.disabled, true)
     assert.equal(node.props.style.left, 12)

@@ -451,7 +451,10 @@ describe('host routes', () => {
     assert.equal(JSON.parse(okResponse.body).rules[0].peakStart, '08:00')
 
     const failingHost = makeCtx({ entryId: 'peak-hours' })
-    apply(failingHost.ctx, { enabled: true, rules: [] }, {
+    apply(failingHost.ctx, {
+      enabled: true,
+      rules: [{ provider: 'p', peakStart: '09:00', peakEnd: '17:00' }],
+    }, {
       now: () => at('2026-01-01T10:00:00Z'),
       startupDelayMs: 60_000,
     })
