@@ -25,11 +25,13 @@ conversation resume when peak hours end.
 - The dropdown editor includes a one-click **Apply DeepSeek preset** action:
   01:00–04:00 and 06:00–10:00 UTC, Monday–Friday, excluding Chinese public
   holidays from 2025 through 2027.
-- At startup the plugin scans stored conversations that were left open during
-  peak hours and queues them for resumption at the next off-peak boundary. It
-  skips running sessions, one-shot subagents, and sessions that do not match a
-  rule. In-progress goals are re-armed. This follows the recovery concepts of
-  `dsh-continue` without requiring that plugin.
+- Stored-session recovery is delegated to `dsh-continue`'s `continueRecovery`
+  service: the plugin registers a `peak-hours` policy that defers sessions
+  whose last recorded route matches a rule while that rule is in peak hours,
+  resumes them at the next off-peak boundary, and drops sessions it previously
+  deferred when the rule is removed or the plugin is disabled. Install and
+  enable `dsh-continue` for this; without its service, live call gating,
+  status, and schedule editing still work and `pendingResumes` reports 0.
 - The sidebar footer button opens a dropdown panel for every provider in the
   model catalog. Expand a provider to configure individual models, click a
   time chip to set or remove its peak window, or use the panel's switch to turn

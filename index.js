@@ -5,9 +5,9 @@
  * optional weekday and holiday mask. While a matching model route is inside
  * peak hours, the host half holds the model call at the shared `llm/stream`
  * waterfall and releases it when the window ends (or when the plugin is
- * disabled or the rule is changed). A second, boot-time pass queues stored
- * conversations that were left open during peak hours and resumes them when
- * off-peak begins.
+ * disabled or the rule is changed). A registered `continueRecovery` policy
+ * asks `dsh-continue` to hold stored conversations left open during peak
+ * hours and resume them when off-peak begins.
  *
  * The sidebar dropdown, schedule editor, and Plugins-page row are provided by
  * `client/client.js`; the three API routes here carry status, toggle state,
@@ -20,7 +20,7 @@ import z from '@deepseek-ai/schemastery'
 import { PeakGate, realTimers } from './lib/gate.js'
 import { buildStatus, makeRoutes } from './lib/routes.js'
 import { presetRule } from './lib/presets.js'
-import { ResumeManager } from './lib/resume.js'
+import { createPeakPolicy, POLICY_ID } from './lib/recovery.js'
 import { normalizeRules } from './lib/schedule.js'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -95,12 +95,11 @@ async function* deferStream(gate, options, next) {
  *
  * @param ctx - Cordis context.
  * @param config - plugin config (volatile fields may be live references).
- * @param deps - test seam: `now`, `timers`, and `startupDelayMs`.
+ * @param deps - test seam: `now` and `timers`.
  */
 export function apply(ctx, config = {}, deps = {}) {
   const now = deps.now ?? Date.now
   const timers = deps.timers ?? realTimers
-  const startupDelayMs = deps.startupDelayMs ?? 8000
   const log = ctx.logger
 
   let normalizedRules = normalizeRules(readRules(config))
@@ -118,7 +117,6 @@ export function apply(ctx, config = {}, deps = {}) {
       log?.warn?.(`peak-hours: rules ignored: ${messageOf(error)}`)
     }
     gate.refresh()
-    resume.processPending()
   }
 
   function serializeWrite(task) {
@@ -135,15 +133,56 @@ export function apply(ctx, config = {}, deps = {}) {
     log,
   })
 
-  const resume = new ResumeManager({
-    ctx,
-    gate,
+  const recoveryPolicy = createPeakPolicy({
     enabled: isEnabled,
     rules: currentRules,
     now,
-    timers,
-    log,
-    startupDelayMs,
+  })
+  let recoveryService
+
+  function requestPending() {
+    if (recoveryService === undefined || typeof recoveryService.processPending !== 'function') return
+    try {
+      Promise.resolve(recoveryService.processPending()).catch((error) => {
+        log?.warn?.(`peak-hours: could not process pending resumes: ${messageOf(error)}`)
+      })
+    } catch (error) {
+      log?.warn?.(`peak-hours: could not process pending resumes: ${messageOf(error)}`)
+    }
+  }
+
+  function pendingResumes() {
+    if (recoveryService === undefined || typeof recoveryService.pendingCount !== 'function') return 0
+    try {
+      return recoveryService.pendingCount(POLICY_ID)
+    } catch {
+      return 0
+    }
+  }
+
+  const offGate = gate.subscribe(requestPending)
+
+  ctx.inject(['continueRecovery'], (scope) => {
+    scope.effect(() => {
+      const service = scope.continueRecovery ?? getService(scope, 'continueRecovery')
+      if (service === undefined || typeof service.registerPolicy !== 'function') return
+      let unregister
+      try {
+        unregister = service.registerPolicy(POLICY_ID, (candidate) => recoveryPolicy.decide(candidate))
+      } catch (error) {
+        log?.warn?.(`peak-hours: could not register recovery policy: ${messageOf(error)}`)
+        return
+      }
+      recoveryService = service
+      return () => {
+        if (recoveryService === service) recoveryService = undefined
+        try {
+          unregister?.()
+        } catch (error) {
+          log?.warn?.(`peak-hours: could not unregister recovery policy: ${messageOf(error)}`)
+        }
+      }
+    }, 'peak-hours: recovery policy')
   })
 
   ctx.on('llm/stream', (options, next) => {
@@ -162,7 +201,7 @@ export function apply(ctx, config = {}, deps = {}) {
         rules: currentRules(),
         now: time,
         held: gate.heldCount(),
-        pendingResumes: resume.pendingCount(),
+        pendingResumes: pendingResumes(),
       }),
     }
   }
@@ -282,7 +321,8 @@ export function apply(ctx, config = {}, deps = {}) {
 
   ctx.effect(function* () {
     yield () => {
-      resume.dispose()
+      offGate()
+      recoveryPolicy.dispose()
       gate.dispose()
     }
   }, 'peak-hours lifecycle')

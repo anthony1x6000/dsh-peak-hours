@@ -77,23 +77,25 @@ have no matching active rule.
 
 ## Off-peak resume
 
-While held calls resume themselves, the host also scans stored sessions once
-after startup. A session is queued when:
+Stored-session recovery is provided by the `dsh-continue` plugin's
+`continueRecovery` service; `dsh-peak-hours` registers a policy under the id
+`peak-hours` with it. `dsh-continue` scans stored sessions once at startup and
+asks every registered policy what to do with each candidate:
 
-- its last recorded route matches an active rule, and
-- its durable log ends with an open turn, a shutdown-aborted turn, a
-  no-response turn, or an in-progress goal.
+- a candidate whose last recorded route matches a current rule while that rule
+  is inside peak hours is deferred and remembered by this policy;
+- a candidate matching a rule outside peak hours is resumed;
+- a session this policy previously deferred is dropped when its rule is
+  removed or the plugin is disabled; all other candidates are left to the
+  default scan.
 
-Queued sessions wait for the next off-peak boundary and are then prompted with
-one ordinary `continue` message (or delivered through the subagent runtime for
-subagent sessions). Running sessions are skipped. One-shot subagents are skipped
-because the host refuses to cold-resume them. A subagent child is loaded under
-its live tree root first. An active goal on a loaded idle session is re-armed
-without an extra prompt. No-response retries use exponential backoff with
-jitter and check runtime state before each retry.
-
-The scan is a recovery layer; it is not a scheduler for arbitrary new work.
-Sessions with a normal closed turn and no active goal stay idle.
+Queued sessions wait for the next off-peak boundary. Peak boundaries, schedule
+changes, plugin toggles, and `loader/volatile-update` refresh the gate and call
+the service's `processPending()`. Running-session checks, one-shot subagent
+skipping, subagent tree-root loading, active-goal re-arming, and no-response
+retries remain owned by `dsh-continue`. Without the `continueRecovery` service
+the gate and schedule UI still work, but stored sessions are not resumed and
+`pendingResumes` remains 0.
 
 ## Toggle and configuration surfaces
 
@@ -151,10 +153,8 @@ Sessions with a normal closed turn and no active goal stay idle.
 - Only calls that pass through the host `llm/stream` step are held.
 - Held calls occupy a turn and the conversation stays open while waiting.
   Stopping the turn aborts the wait.
-- The resume scan depends on the profile providing the session query,
-  persistence, controller, agent, and (when applicable) subagent/goal services.
-  Missing optional services are skipped rather than preventing the plugin from
-  mounting.
-- If another recovery plugin (for example `dsh-continue`) is enabled at the same
-  time, an already-running session is skipped by whichever scan starts later;
-  no duplicate prompt is sent to a running session.
+- Stored-session recovery requires `dsh-continue` and its `continueRecovery`
+  service; without it the plugin only holds and releases live calls and edits
+  schedules.
+- `pendingResumes` reflects `dsh-continue`'s deferred count for the
+  `peak-hours` policy; sessions deferred by another policy are not included.
